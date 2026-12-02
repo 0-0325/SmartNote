@@ -1,12 +1,12 @@
 import { useState } from "react";
-import { BookOpen, Check, ChevronDown, Download, FileImage, FileText, ImagePlus, Loader2, Maximize2, Minus, Moon, PanelLeft, Plus, Redo2, Settings, Sun, Undo2 } from "lucide-react";
+import { BookOpen, Check, ChevronDown, Download, FileImage, FileText, ImagePlus, Loader2, Maximize2, Minus, Moon, PanelLeft, Plus, Redo2, RotateCcw, Settings, Sun, Undo2 } from "lucide-react";
 import { useStore, activeNotebook, activePage, PAGE_H } from "../store";
 import { objBBox } from "../geometry";
 import { useView, viewApi } from "../viewport";
 import type { Template } from "../types";
 import { renderPage } from "../render";
 import { modKey } from "../util";
-import { getDownloads, isArtifact, isNative } from "../runtime";
+import { getDownloads, isArtifact, isNative, isWebApp } from "../runtime";
 
 const TEMPLATES: { id: Template; label: string }[] = [
   { id: "blank", label: "무지" },
@@ -23,6 +23,7 @@ export function TopBar() {
   const canUndo = useStore((s) => (s.activePageId ? (s.history[s.activePageId]?.undo.length ?? 0) > 0 : false));
   const canRedo = useStore((s) => (s.activePageId ? (s.history[s.activePageId]?.redo.length ?? 0) > 0 : false));
   const zoom = useView((s) => s.zoom);
+  const rot = useView((s) => s.rot);
   const theme = useStore((s) => s.settings.theme);
   const matCount = useStore((s) => s.materials.filter((m) => m.notebookId === s.activeNotebookId && m.enabled && m.status === "ready").length);
   const [exportOpen, setExportOpen] = useState(false);
@@ -119,6 +120,11 @@ export function TopBar() {
         <button className="icon-btn" title="폭에 맞추기" onClick={() => viewApi.fitWidth()}>
           <Maximize2 size={14} />
         </button>
+        {rot !== 0 && (
+          <button className="zoom-label rot-label" title="회전 원래대로" onClick={() => viewApi.resetRotation()}>
+            <RotateCcw size={13} /> {Math.round((rot * 180) / Math.PI)}°
+          </button>
+        )}
       </div>
 
       <span className="spacer" />
@@ -211,6 +217,18 @@ async function saveFile(data: Blob, name: string) {
       throw new Error("파일을 저장하지 못했습니다.");
     }
     return;
+  }
+  // iPad 홈 화면 웹앱: 공유 시트(파일에 저장, 다른 앱으로 보내기)가 가장 자연스러움
+  if (isWebApp && typeof navigator.share === "function") {
+    const file = new File([data], filename, { type: data.type || "application/octet-stream" });
+    if (navigator.canShare?.({ files: [file] })) {
+      try {
+        await navigator.share({ files: [file], title: filename });
+      } catch {
+        /* 사용자가 공유 창을 닫음 */
+      }
+      return;
+    }
   }
   const url = URL.createObjectURL(data);
   const a = document.createElement("a");

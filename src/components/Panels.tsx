@@ -5,7 +5,7 @@ import type { Material, Settings } from "../types";
 import { deleteMaterial, health, uploadMaterial } from "../api";
 import { formatBytes, modKey, uid } from "../util";
 import { TextSizeSelect } from "./TextSizeSelect";
-import { isArtifact, isNative, localMaterials } from "../runtime";
+import { isArtifact, isWebApp, useDirectApi, localMaterials } from "../runtime";
 
 function Modal({ title, icon, onClose, children, wide }: { title: string; icon: React.ReactNode; onClose: () => void; children: React.ReactNode; wide?: boolean }) {
   useEffect(() => {
@@ -181,12 +181,12 @@ export function SettingsPanel() {
   const st = useStore.getState;
 
   useEffect(() => {
-    if (!isArtifact && !isNative) health().then(setServer);
+    if (!isArtifact && !useDirectApi) health().then(setServer);
   }, []);
 
   return (
     <Modal title="설정" icon={<KeyRound size={20} className="accent-ic" />} onClose={() => st().setPanel(null)}>
-      {isNative ? (
+      {useDirectApi ? (
         <section className="setting">
           <h3>연결</h3>
           <div className={`server-status ${settings.apiKey ? "ok" : "warn"}`}>
@@ -195,7 +195,9 @@ export function SettingsPanel() {
           <label className="field">
             <span>Anthropic API 키</span>
             <input type="password" placeholder="sk-ant-…" value={settings.apiKey} onChange={(e) => st().setSettings({ apiKey: e.target.value })} autoComplete="off" />
-            <small>이 태블릿에만 저장되며 Anthropic API로만 전송됩니다. 사용량은 이 키의 계정에 청구됩니다.</small>
+            <small>
+              이 {isWebApp ? "기기의 이 웹앱" : "태블릿"}에만 저장되며 Anthropic API(api.anthropic.com)로만 전송됩니다. 노트도 이 기기에만 저장되고 어떤 서버에도 올라가지 않습니다. 사용량은 이 키의 계정에 청구되니, 콘솔에서 이 앱 전용 키를 만들고 월 사용 한도를 걸어 두세요.
+            </small>
           </label>
         </section>
       ) : isArtifact ? (
@@ -270,6 +272,16 @@ export function SettingsPanel() {
           </span>
           <span className="switch">
             <input type="checkbox" checked={settings.penOnly} onChange={(e) => st().setSettings({ penOnly: e.target.checked, penOnlyTouched: true })} />
+            <span />
+          </span>
+        </label>
+        <label className="row-toggle">
+          <span>
+            <b>두 손가락으로 화면 회전</b>
+            <small>두 손가락으로 확대·축소하면서 비틀면 화면이 돌아갑니다. 0°·90°·180°·270° 근처에서는 딱 맞춰지고, 위쪽 각도 표시를 누르면 원래대로 돌아옵니다.</small>
+          </span>
+          <span className="switch">
+            <input type="checkbox" checked={settings.pinchRotate} onChange={(e) => st().setSettings({ pinchRotate: e.target.checked })} />
             <span />
           </span>
         </label>

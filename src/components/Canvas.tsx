@@ -1,14 +1,16 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { getStroke } from "perfect-freehand";
-import { Copy, Pencil, ScanText, AArrowDown, AArrowUp, Grid3x3, Minus, Plus, Rows3, Columns3, Sparkles, Trash2, Ungroup, FilePlus2 } from "lucide-react";
+import { Copy, Pencil, ScanText, AArrowDown, AArrowUp, Grid3x3, Minus, Plus, Rows3, Columns3, Sparkles, Trash2, Ungroup, FilePlus2, Sticker, Shapes, PaintBucket, MoveRight, MoveHorizontal, Type } from "lucide-react";
 import { useStore, activePage, PEN_COLORS, PAGE_H } from "../store";
-import type { ImageObj, NoteObj, Page, Point, StrokeObj, TableObj, TextObj } from "../types";
+import type { ImageObj, NoteObj, Page, Point, ShapeKind, ShapeObj, StickerObj, StrokeObj, TableObj, TextObj } from "../types";
+import { canHoldText, isLinear, makeSticker, matchArrowHead, NOTE_COLORS, recognize, shapeBox, shapeFromDrag, shapeHit, shapePath, unpackSticker, withAlpha, type Recognized } from "../shapes";
 import {
   objBBox,
   objInLasso,
   outlineToPath,
   scaleObj,
   strokeHit,
+  strokeOpacity,
   strokeOptions,
   strokePath,
   tableHeight,
@@ -27,12 +29,30 @@ import { ConvertPanel } from "./ConvertPanel";
 import { clamp, uid } from "../util";
 import { isPalmLike, isPenEraser, notePenActivity, penButtonHeld, penRecentlyActive } from "../input";
 import { TEMPLATE_SPACING } from "../render";
+import { GRAIN_TILE, grainId, grainUrl, pencilAlpha, pencilPressure, tiltAmount } from "../pencil";
 import { FONT_FAMILY, fitTextWidth, naturalWidth } from "../text";
 
 type XY = [number, number];
 
 type Drag =
-  | { kind: "draw"; points: Point[]; tool: "pen" | "highlighter"; color: string; size: number; simulate: boolean }
+  | {
+      kind: "draw";
+      points: Point[];
+      tool: "pen" | "pencil" | "highlighter";
+      /** 연필: 점마다 기울기(0~1)·필압 — 획 불투명도 계산용 */
+      tilts?: number[];
+      rawP?: number[];
+      color: string;
+      size: number;
+      simulate: boolean;
+      /** 도형 도구 '자동 인식': 떼면 도형으로 */
+      auto?: boolean;
+      /** 끝에서 펜을 멈춰 도형으로 바뀐 상태 */
+      snap?: Recognized | null;
+      /** 멈춤 판정 기준점 */
+      holdAt?: XY;
+    }
+  | { kind: "shape"; shape: ShapeKind; start: XY; cur: XY; color: string; size: number }
   | { kind: "erase"; last: XY; started: boolean; viaButton?: boolean; protect?: string }
   | { kind: "lasso"; pts: XY[]; purpose: "select" | "ai" | "convert" }
   | { kind: "move"; start: XY; orig: NoteObj[]; moved: boolean }
@@ -42,7 +62,23 @@ type Drag =
 
 /* ---------------- 개별 객체 (memo) ---------------- */
 
-const StrokePath = memo(({ s }: { s: StrokeObj }) => <path d={strokePath(s)} fill={s.color} />);
+const StrokePath = memo(({ s }: { s: StrokeObj }) =>
+  s.tool === "pencil" ? <path d={strokePath(s)} fill={`url(#${grainId(s.color)})`} opacity={strokeOpacity(s)} /> : <path d={strokePath(s)} fill={s.color} />,
+);
+
+/** 연필 결 패턴 (색마다 하나, 페이지 좌표에 고정) */
+const GrainDefs = memo(({ colors }: { colors: string }) => (
+  <defs>
+    {colors
+      .split("|")
+      .filter(Boolean)
+      .map((c) => (
+        <pattern key={c} id={grainId(c)} patternUnits="userSpaceOnUse" width={GRAIN_TILE} height={GRAIN_TILE}>
+          <image href={grainUrl(c)} width={GRAIN_TILE} height={GRAIN_TILE} />
+        </pattern>
+      ))}
+  </defs>
+));
 
 const ImageView = memo(({ o }: { o: ImageObj }) => (
   <img className="image-obj" src={o.src} style={{ left: o.x, top: o.y, width: o.w, height: o.h }} draggable={false} alt="" />
@@ -97,6 +133,80 @@ const TextView = memo(({ o, editing, pageId }: { o: TextObj; editing: boolean; p
   );
 });
 
+/** 도형 (선·화살표·사각형·원 등) — 포스트잇은 NoteView */
+const ShapeView = memo(({ o }: { o: ShapeObj }) => (
+  <path d={shapePath(o)} fill={o.fill && !isLinear(o) ? o.fill : "none"} stroke={o.color} strokeWidth={o.size} strokeLinecap="round" strokeLinejoin="round" />
+));
+
+const NoteView = memo(({ o }: { o: ShapeObj }) => {
+  const b = shapeBox(o);
+  return <div className="note-obj" style={{ left: b.x, top: b.y, width: b.w, height: b.h, background: o.fill ?? NOTE_COLORS[0] }} />;
+});
+
+/** 도형·포스트잇 안 글자 (편집 중이면 입력창) */
+const ShapeLabel = memo(({ o, editing, pageId }: { o: ShapeObj; editing: boolean; pageId: string }) => {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    if (!editing) return;
+    const el = ref.current!;
+    el.focus({ preventScroll: true });
+    el.setSelectionRange(el.value.length, el.value.length);
+  }, [editing]);
+  if (!editing && !o.text) return null;
+  const b = shapeBox(o);
+  const note = o.shape === "note";
+  const style: React.CSSProperties = {
+    left: b.x,
+    top: b.y,
+    width: b.w,
+    height: b.h,
+    fontSize: o.fontSize ?? 18,
+    color: o.color,
+    fontFamily: FONT_FAMILY,
+  };
+  const cls = `shape-label ${note ? "note" : ""}`;
+  if (!editing)
+    return (
+      <div className={cls} style={style}>
+        <span>{o.text}</span>
+      </div>
+    );
+  return (
+    <textarea
+      ref={ref}
+      className={`${cls} editing`}
+      style={style}
+      defaultValue={o.text ?? ""}
+      placeholder={note ? "메모 입력…" : "글자 입력…"}
+      onPointerDown={(e) => e.stopPropagation()}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === "Escape") e.currentTarget.blur();
+      }}
+      onBlur={(e) => {
+        const text = e.currentTarget.value;
+        const st = useStore.getState();
+        st.setEditing(null);
+        if (text !== (o.text ?? "")) st.updateObjects(pageId, (objs) => objs.map((x) => (x.id === o.id && x.type === "shape" ? { ...x, text } : x)));
+      }}
+    />
+  );
+});
+
+/** 스티커: 흰 테두리 + 그림자 */
+const StickerView = memo(({ o }: { o: StickerObj }) => (
+  <svg className="sticker-obj" style={{ left: o.x, top: o.y, width: o.w, height: o.h }} viewBox={`0 0 ${o.srcW} ${o.srcH}`} preserveAspectRatio="none">
+    <g className="stk-outline">
+      {o.strokes.map((s) => (
+        <path key={s.id} d={strokePath(s)} />
+      ))}
+    </g>
+    {o.strokes.map((s) => (
+      <path key={s.id} d={strokePath(s)} fill={s.color} opacity={strokeOpacity(s)} />
+    ))}
+  </svg>
+));
+
 /* ---------------- 메인 캔버스 ---------------- */
 
 export function Canvas() {
@@ -107,7 +217,17 @@ export function Canvas() {
 
 let appClipboard: { objs: NoteObj[]; sig: string } | null = null;
 
-const viewMemory = new Map<string, { x: number; y: number; z: number }>();
+const viewMemory = new Map<string, View>();
+
+/** 화면 변환: 화면 = (x, y) + 회전(r) · 확대(z) · 페이지좌표 */
+type View = { x: number; y: number; z: number; r: number };
+const SNAP = (6 * Math.PI) / 180; // 0·90·180·270°에 이 각도 안이면 딱 맞춤
+const ROT_START = (12 * Math.PI) / 180; // 이만큼 비틀어야 회전 시작 (확대만 할 때 흔들림 방지)
+const normAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+const snapAngle = (a: number) => {
+  const q = Math.round(a / (Math.PI / 2)) * (Math.PI / 2);
+  return Math.abs(a - q) < SNAP ? normAngle(q) : normAngle(a);
+};
 
 function PageCanvas({ page }: { page: Page }) {
   const tool = useStore((s) => s.tool);
@@ -115,16 +235,45 @@ function PageCanvas({ page }: { page: Page }) {
   const editingId = useStore((s) => s.editingId);
   const eraserSize = useStore((s) => s.eraserSize);
   const penEraserHeld = useStore((s) => s.penEraserHeld);
+  const pencilColor = useStore((s) => s.pencil.color);
 
   const wrapRef = useRef<HTMLDivElement>(null);
   const worldRef = useRef<HTMLDivElement>(null);
   const liveRef = useRef<SVGPathElement>(null);
+  const shapeLiveRef = useRef<SVGPathElement>(null);
+  /** 끝에서 펜을 멈추면 도형으로 바꾸는 타이머 */
+  const holdTimer = useRef<number | null>(null);
+  /** 방금 만든 선 — 이어서 끝에 V를 그리면 화살표로 */
+  const lastLine = useRef<{ id: string; t: number } | null>(null);
+  /** 두·세 손가락 탭 = 실행 취소·다시 실행 */
+  const tapGes = useRef<{ start: number; max: number; moved: boolean; live: Map<number, XY> } | null>(null);
   const lassoRef = useRef<SVGPathElement>(null);
   const cursorRef = useRef<SVGCircleElement>(null);
-  const view = useRef({ x: 0, y: 0, z: 1 });
+  const view = useRef<View>({ x: 0, y: 0, z: 1, r: 0 });
+  /** 캔버스 영역 기준 화면 좌표 ↔ 페이지 좌표 */
+  const localToPage = (sx: number, sy: number): XY => {
+    const v = view.current;
+    const c = Math.cos(v.r), s = Math.sin(v.r);
+    const dx = sx - v.x, dy = sy - v.y;
+    return [(c * dx + s * dy) / v.z, (-s * dx + c * dy) / v.z];
+  };
+  const pageToLocal = (px: number, py: number): XY => {
+    const v = view.current;
+    const c = Math.cos(v.r), s = Math.sin(v.r);
+    return [v.x + v.z * (c * px - s * py), v.y + v.z * (s * px + c * py)];
+  };
+  /** 지금 확대·회전에서 페이지 점 p가 화면 (sx, sy)에 오도록 이동 */
+  const placeAnchor = (p: XY, sx: number, sy: number) => {
+    const v = view.current;
+    v.x = 0;
+    v.y = 0;
+    const [ox, oy] = pageToLocal(p[0], p[1]);
+    v.x = sx - ox;
+    v.y = sy - oy;
+  };
   const drag = useRef<Drag | null>(null);
   const pointers = useRef(new Map<number, { x: number; y: number; type: string }>());
-  const pinch = useRef<{ dist: number; cx: number; cy: number; z: number; vx: number; vy: number } | null>(null);
+  const pinch = useRef<{ dist: number; ang: number; anchor: XY; z: number; r: number; rotating: boolean; offset: number } | null>(null);
   /** 현재 드래그(그리기·지우기·이동 등)를 소유한 포인터 — 다른 포인터의 이벤트는 무시 */
   const dragPointer = useRef<number | null>(null);
   const spaceDown = useRef(false);
@@ -140,8 +289,8 @@ function PageCanvas({ page }: { page: Page }) {
     const wrap = wrapRef.current;
     if (!wrap || extendingRef.current) return;
     const p = pageRef.current;
-    const v = view.current;
-    const visibleBottom = (wrap.clientHeight - v.y) / v.z;
+    const W = wrap.clientWidth, H = wrap.clientHeight;
+    const visibleBottom = Math.max(...([[0, 0], [W, 0], [0, H], [W, H]] as XY[]).map(([sx, sy]) => localToPage(sx, sy)[1]));
     if (visibleBottom < p.height - PAGE_H * 0.08) return; // 아직 끝까지 안 내림
     const lastTop = Math.max(0, p.height - PAGE_H);
     // 빈 쪽이 계속 쌓이지 않도록: 마지막 쪽에 뭔가 썼을 때만 추가
@@ -163,6 +312,18 @@ function PageCanvas({ page }: { page: Page }) {
     if (!wrap) return;
     const v = view.current;
     const p = pageRef.current;
+    if (v.r !== 0) {
+      // 돌린 상태: 페이지가 화면 밖으로 완전히 나가지 않게만
+      const W = wrap.clientWidth, H = wrap.clientHeight, m = 80;
+      const cs = ([[0, 0], [p.width, 0], [0, p.height], [p.width, p.height]] as XY[]).map(([px, py]) => pageToLocal(px, py));
+      const minX = Math.min(...cs.map((c) => c[0])), maxX = Math.max(...cs.map((c) => c[0]));
+      const minY = Math.min(...cs.map((c) => c[1])), maxY = Math.max(...cs.map((c) => c[1]));
+      if (maxX < m) v.x += m - maxX;
+      else if (minX > W - m) v.x -= minX - (W - m);
+      if (maxY < m) v.y += m - maxY;
+      else if (minY > H - m) v.y -= minY - (H - m);
+      return;
+    }
     const pad = 140;
     const loY = Math.min(wrap.clientHeight - p.height * v.z - pad, pad), hiY = Math.max(wrap.clientHeight - p.height * v.z - pad, pad);
     v.y = clamp(v.y, loY, hiY);
@@ -215,18 +376,21 @@ function PageCanvas({ page }: { page: Page }) {
     clampView();
     const v = view.current;
     maybeExtend();
-    if (worldRef.current) worldRef.current.style.transform = `translate(${v.x}px, ${v.y}px) scale(${v.z})`;
+    const w = worldRef.current;
+    if (w) {
+      w.style.transform = `translate(${v.x}px, ${v.y}px) rotate(${v.r}rad) scale(${v.z})`;
+      w.style.setProperty("--unrot", `${-v.r}rad`);
+    }
     viewMemory.set(pageRef.current.id, { ...v });
-    if (useView.getState().zoom !== v.z) useView.setState({ zoom: v.z });
+    const vs = useView.getState();
+    if (vs.zoom !== v.z || vs.rot !== v.r) useView.setState({ zoom: v.z, rot: v.r });
   }, []);
 
   const zoomAt = useCallback(
     (nz: number, cx: number, cy: number) => {
-      const v = view.current;
-      nz = clamp(nz, 0.25, 4);
-      v.x = cx - ((cx - v.x) * nz) / v.z;
-      v.y = cy - ((cy - v.y) * nz) / v.z;
-      v.z = nz;
+      const anchor = localToPage(cx, cy);
+      view.current.z = clamp(nz, 0.25, 4);
+      placeAnchor(anchor, cx, cy);
       applyView();
     },
     [applyView],
@@ -236,7 +400,7 @@ function PageCanvas({ page }: { page: Page }) {
     const wrap = wrapRef.current!;
     const w = wrap.clientWidth;
     const z = clamp((w - 64) / pageRef.current.width, 0.25, 1.25);
-    view.current = { x: (w - pageRef.current.width * z) / 2, y: 28, z };
+    view.current = { x: (w - pageRef.current.width * z) / 2, y: 28, z, r: 0 };
     applyView();
   }, [applyView]);
 
@@ -244,6 +408,7 @@ function PageCanvas({ page }: { page: Page }) {
     const saved = viewMemory.get(page.id);
     if (saved) {
       view.current = { ...saved };
+      if (typeof view.current.r !== "number") view.current.r = 0;
       applyView();
     } else fitWidth();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -259,13 +424,21 @@ function PageCanvas({ page }: { page: Page }) {
       zoomAt(z, r.width / 2, r.height / 2);
     };
     viewApi.fitWidth = fitWidth;
+    viewApi.resetRotation = () => {
+      const wrap = wrapRef.current!;
+      const cx = wrap.clientWidth / 2, cy = wrap.clientHeight / 2;
+      const anchor = localToPage(cx, cy);
+      view.current.r = 0;
+      placeAnchor(anchor, cx, cy);
+      applyView();
+    };
+    viewApi.clientToPage = (x, y) => toPage(x, y);
     viewApi.insertImage = (file) => insertImageFile(file);
   });
 
   const toPage = (clientX: number, clientY: number): XY => {
     const r = wrapRef.current!.getBoundingClientRect();
-    const v = view.current;
-    return [(clientX - r.left - v.x) / v.z, (clientY - r.top - v.y) / v.z];
+    return localToPage(clientX - r.left, clientY - r.top);
   };
 
   /* ----- 휠: 이동 / Ctrl+휠: 확대 ----- */
@@ -364,8 +537,7 @@ function PageCanvas({ page }: { page: Page }) {
     const [cx, cy] = toPage(r.left + r.width / 2, r.top + r.height / 3);
     const lp = lastPos.current;
     if (lp) {
-      const v = view.current;
-      const sx = lp[0] * v.z + v.x, sy = lp[1] * v.z + v.y;
+      const [sx, sy] = pageToLocal(lp[0], lp[1]);
       if (sx > 0 && sy > 0 && sx < r.width && sy < r.height) return lp;
     }
     return [cx, cy];
@@ -452,12 +624,30 @@ function PageCanvas({ page }: { page: Page }) {
       if (o.type === "answer") continue;
       if (o.type === "stroke") {
         if (strokeHit(o, x, y, x, y, 6 / view.current.z)) return o;
+      } else if (o.type === "shape") {
+        if (shapeHit(o, x, y, 8 / view.current.z)) return o;
       } else {
         const b = objBBox(o);
         if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) return o;
       }
     }
     return null;
+  };
+
+  /** 연필 획 시작 */
+  const newPencilDrag = (x: number, y: number, ev: PointerEvent): Drag => {
+    const style = useStore.getState().pencil;
+    const pen = ev.pointerType === "pen";
+    return {
+      kind: "draw",
+      points: [[x, y, pencilPressure(ev)]],
+      tool: "pencil",
+      color: style.color,
+      size: style.size,
+      simulate: false,
+      tilts: pen ? [tiltAmount(ev)] : [],
+      rawP: pen ? [ev.pressure || 0.5] : [],
+    };
   };
 
   /* ----- 포인터 이벤트 ----- */
@@ -467,6 +657,14 @@ function PageCanvas({ page }: { page: Page }) {
     stopMomentum(); // 미끄러지는 중이면 닿는 순간 멈춤
     const st = useStore.getState();
     const isTouch = e.pointerType === "touch";
+
+    // 두 손가락 탭 = 실행 취소, 세 손가락 탭 = 다시 실행 (iPad 노트앱 방식)
+    if (isTouch && !isPalmLike(e) && !penRecentlyActive()) {
+      if (!tapGes.current || tapGes.current.live.size === 0) tapGes.current = { start: performance.now(), max: 0, moved: false, live: new Map() };
+      const g = tapGes.current;
+      g.live.set(e.pointerId, [e.clientX, e.clientY]);
+      g.max = Math.max(g.max, g.live.size);
+    }
 
     if (e.pointerType === "pen") {
       notePenActivity(true);
@@ -500,14 +698,14 @@ function PageCanvas({ page }: { page: Page }) {
       // 두 손가락 → 확대/이동 (손가락으로 그리던 획은 취소)
       cancelLive();
       const [a, b] = touches;
-      const r = wrap.getBoundingClientRect();
       pinch.current = {
-        dist: Math.hypot(a.x - b.x, a.y - b.y),
-        cx: (a.x + b.x) / 2 - r.left,
-        cy: (a.y + b.y) / 2 - r.top,
+        dist: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
+        ang: Math.atan2(b.y - a.y, b.x - a.x),
+        anchor: toPage((a.x + b.x) / 2, (a.y + b.y) / 2),
         z: view.current.z,
-        vx: view.current.x,
-        vy: view.current.y,
+        r: view.current.r,
+        rotating: false,
+        offset: 0,
       };
       drag.current = { kind: "pinch" };
       dragPointer.current = null;
@@ -559,8 +757,38 @@ function PageCanvas({ page }: { page: Page }) {
       case "highlighter": {
         const style = st[st.tool];
         const pressure = e.pointerType === "pen" ? e.pressure || 0.5 : 0.5;
-        drag.current = { kind: "draw", points: [[x, y, pressure]], tool: st.tool, color: style.color, size: style.size, simulate: e.pointerType !== "pen" };
+        drag.current = { kind: "draw", points: [[x, y, pressure]], tool: st.tool, color: style.color, size: style.size, simulate: e.pointerType !== "pen", holdAt: [x, y] };
         renderLive();
+        break;
+      }
+      case "pencil": {
+        drag.current = newPencilDrag(x, y, e.nativeEvent);
+        renderLive();
+        break;
+      }
+      case "shape": {
+        const pressure = e.pointerType === "pen" ? e.pressure || 0.5 : 0.5;
+        if (st.shapeTool === "auto") {
+          drag.current = { kind: "draw", points: [[x, y, pressure]], tool: "pen", color: st.pen.color, size: st.pen.size, simulate: e.pointerType !== "pen", auto: true, holdAt: [x, y] };
+          renderLive();
+        } else {
+          drag.current = { kind: "shape", shape: st.shapeTool, start: [x, y], cur: [x, y], color: st.pen.color, size: Math.max(2, st.pen.size) };
+          renderShapeLive();
+        }
+        break;
+      }
+      case "sticker": {
+        const def = st.stickers.find((d) => d.id === st.activeStickerId);
+        if (!def) {
+          st.toast("스티커 보관함이 비어 있어요. 그림을 올가미로 선택한 뒤 '스티커로'를 누르세요.", "info");
+          return;
+        }
+        const k = Math.min(1, 280 / Math.max(def.srcW, def.srcH));
+        const w = def.srcW * k, h = def.srcH * k;
+        const obj: StickerObj = { id: uid(), type: "sticker", x: x - w / 2, y: y - h / 2, w, h, srcW: def.srcW, srcH: def.srcH, strokes: def.strokes };
+        st.updateObjects(pid, (objs) => [...objs, obj]);
+        st.setTool("select");
+        st.setSelection([obj.id]);
         break;
       }
       case "eraser": {
@@ -578,14 +806,14 @@ function PageCanvas({ page }: { page: Page }) {
             return;
           }
           if (x >= selBox.x && x <= selBox.x + selBox.w && y >= selBox.y && y <= selBox.y + selBox.h) {
-            drag.current = { kind: "move", start: [x, y], orig: selectedObjs, moved: false };
+            drag.current = { kind: "move", start: [x, y], orig: withNoteContents(selectedObjs), moved: false };
             return;
           }
         }
         const hit = hitTest(x, y);
         if (hit) {
           st.setSelection([hit.id]);
-          drag.current = { kind: "move", start: [x, y], orig: [hit], moved: false };
+          drag.current = { kind: "move", start: [x, y], orig: withNoteContents([hit]), moved: false };
           return;
         }
         st.setSelection([]);
@@ -645,6 +873,11 @@ function PageCanvas({ page }: { page: Page }) {
 
   const onPointerMove = (e: React.PointerEvent) => {
     if (e.pointerType === "pen") notePenActivity(); // 호버 포함 — 손바닥 판정용
+    const tg = tapGes.current;
+    if (tg && e.pointerType === "touch") {
+      const s0 = tg.live.get(e.pointerId);
+      if (s0 && Math.hypot(e.clientX - s0[0], e.clientY - s0[1]) > 12) tg.moved = true;
+    }
     const p = pointers.current.get(e.pointerId);
     if (p) {
       p.x = e.clientX;
@@ -691,7 +924,10 @@ function PageCanvas({ page }: { page: Page }) {
         if (!held && cur.kind === "erase" && cur.viaButton) {
           // 버튼을 뗌 → 펜(형광펜)이면 그 자리부터 다시 쓰기, 다른 도구면 지우기만 멈춤
           const st0 = useStore.getState();
-          if ((e.buttons & 1) && (st0.tool === "pen" || st0.tool === "highlighter")) {
+          if ((e.buttons & 1) && st0.tool === "pencil") {
+            drag.current = newPencilDrag(x, y, e.nativeEvent);
+            renderLive();
+          } else if ((e.buttons & 1) && (st0.tool === "pen" || st0.tool === "highlighter")) {
             const style = st0[st0.tool];
             drag.current = { kind: "draw", points: [[x, y, e.pressure || 0.5]], tool: st0.tool, color: style.color, size: style.size, simulate: false };
             renderLive();
@@ -719,10 +955,17 @@ function PageCanvas({ page }: { page: Page }) {
         const r = wrapRef.current!.getBoundingClientRect();
         const dist = Math.hypot(a.x - b.x, a.y - b.y);
         const cx = (a.x + b.x) / 2 - r.left, cy = (a.y + b.y) / 2 - r.top;
-        const nz = clamp((pc.z * dist) / pc.dist, 0.25, 4);
-        view.current.z = nz;
-        view.current.x = cx - ((pc.cx - pc.vx) * nz) / pc.z;
-        view.current.y = cy - ((pc.cy - pc.vy) * nz) / pc.z;
+        view.current.z = clamp((pc.z * dist) / pc.dist, 0.25, 4);
+        // 두 손가락을 비틀면 회전 (일정 각도 이상 비틀어야 시작, 0·90·180·270°에 달라붙음)
+        if (st.settings.pinchRotate) {
+          const da = normAngle(Math.atan2(b.y - a.y, b.x - a.x) - pc.ang);
+          if (!pc.rotating && Math.abs(da) > ROT_START) {
+            pc.rotating = true;
+            pc.offset = Math.sign(da) * ROT_START;
+          }
+          if (pc.rotating) view.current.r = snapAngle(pc.r + da - pc.offset);
+        }
+        placeAnchor(pc.anchor, cx, cy);
         applyView();
         break;
       }
@@ -744,6 +987,19 @@ function PageCanvas({ page }: { page: Page }) {
         break;
       }
       case "draw": {
+        if (d.snap) {
+          // 도형으로 바뀐 뒤: 선·화살표는 끝점이 펜을 따라감
+          if (isLinear(d.snap)) {
+            d.snap = { ...d.snap, w: x - d.snap.x, h: y - d.snap.y };
+            renderShapeLive();
+          }
+          break;
+        }
+        // 펜이 움직이면 멈춤 판정 다시 시작
+        if (d.holdAt && Math.hypot(x - d.holdAt[0], y - d.holdAt[1]) > 5 / view.current.z) {
+          d.holdAt = [x, y];
+          armHold();
+        }
         const evs = typeof e.nativeEvent.getCoalescedEvents === "function" ? e.nativeEvent.getCoalescedEvents() : [];
         const list = evs.length ? evs : [e.nativeEvent];
         if (e.shiftKey) {
@@ -753,10 +1009,21 @@ function PageCanvas({ page }: { page: Page }) {
         } else {
           for (const ev of list) {
             const [px, py] = toPage(ev.clientX, ev.clientY);
-            d.points.push([px, py, e.pointerType === "pen" ? ev.pressure || 0.5 : 0.5]);
+            if (d.tool === "pencil") {
+              d.points.push([px, py, pencilPressure(ev)]);
+              if (ev.pointerType === "pen") {
+                d.tilts!.push(tiltAmount(ev));
+                d.rawP!.push(ev.pressure || 0.5);
+              }
+            } else d.points.push([px, py, e.pointerType === "pen" ? ev.pressure || 0.5 : 0.5]);
           }
         }
         renderLive();
+        break;
+      }
+      case "shape": {
+        d.cur = [x, y];
+        renderShapeLive(e.shiftKey);
         break;
       }
       case "erase": {
@@ -799,6 +1066,23 @@ function PageCanvas({ page }: { page: Page }) {
       notePenActivity(false);
       useStore.getState().setPenEraserHeld(penButtonHeld(e));
     }
+    const tg = tapGes.current;
+    if (tg && e.pointerType === "touch" && tg.live.has(e.pointerId)) {
+      tg.live.delete(e.pointerId);
+      if (tg.live.size === 0) {
+        tapGes.current = null;
+        if (e.type === "pointerup" && !tg.moved && tg.max >= 2 && performance.now() - tg.start < 350) {
+          const st0 = useStore.getState();
+          if (tg.max === 2) {
+            st0.undo();
+            st0.toast("실행 취소", "info");
+          } else {
+            st0.redo();
+            st0.toast("다시 실행", "info");
+          }
+        }
+      }
+    }
     pointers.current.delete(e.pointerId);
     const d = drag.current;
     // 다른 포인터(손바닥 등)가 떨어져도 진행 중인 획은 계속
@@ -830,7 +1114,11 @@ function PageCanvas({ page }: { page: Page }) {
     const pid = pageRef.current.id;
 
     if (d.kind === "draw") {
-      commitStroke(d);
+      clearHold();
+      commitDraw(d);
+    } else if (d.kind === "shape") {
+      shapeLiveRef.current?.setAttribute("d", "");
+      commitShapeDrag(d);
     } else if (d.kind === "lasso") {
       clearLasso();
       if (d.pts.length < 4) return;
@@ -847,6 +1135,126 @@ function PageCanvas({ page }: { page: Page }) {
     }
   };
 
+  /* ----- 도형 ----- */
+  const clearHold = () => {
+    if (holdTimer.current !== null) clearTimeout(holdTimer.current);
+    holdTimer.current = null;
+  };
+  /** 펜을 끝에서 0.45초 멈추면 지금까지 그린 획을 도형으로 */
+  const armHold = () => {
+    clearHold();
+    holdTimer.current = window.setTimeout(() => {
+      holdTimer.current = null;
+      const d = drag.current;
+      if (!d || d.kind !== "draw" || d.snap || d.tool !== "pen" || d.points.length < 4) return;
+      const r = recognize(d.points.map(([x, y]) => [x, y] as XY), 20 / view.current.z);
+      if (!r) return;
+      d.snap = r;
+      liveRef.current?.setAttribute("d", "");
+      renderShapeLive();
+    }, 500);
+  };
+
+  const newShape = (r: Recognized, color: string, size: number): ShapeObj => ({
+    id: uid(),
+    type: "shape",
+    shape: r.shape,
+    x: round2(r.x),
+    y: round2(r.y),
+    w: round2(r.w),
+    h: round2(r.h),
+    color,
+    size: Math.max(2, size),
+    fill: null,
+    heads: r.heads,
+  });
+
+  const addShape = (shape: ShapeObj) => {
+    useStore.getState().updateObjects(pageRef.current.id, (objs) => [...objs, shape]);
+    lastLine.current = isLinear(shape) ? { id: shape.id, t: Date.now() } : null;
+  };
+
+  /** 방금 그은 선 끝에 V를 그렸으면 화살표로 바꾸고 true */
+  const tryArrowHead = (pts: XY[]) => {
+    const ll = lastLine.current;
+    if (!ll || Date.now() - ll.t > 4000) return false;
+    const line = pageRef.current.objects.find((o): o is ShapeObj => o.id === ll.id && o.type === "shape");
+    if (!line) return false;
+    const end = matchArrowHead(pts, line);
+    if (end === null) return false;
+    let next: ShapeObj;
+    if (end === 1) next = { ...line, shape: "arrow", heads: line.shape === "arrow" ? line.heads ?? 1 : 1 };
+    else if (line.shape === "arrow") next = { ...line, heads: 2 };
+    else next = { ...line, shape: "arrow", heads: 1, x: line.x + line.w, y: line.y + line.h, w: -line.w, h: -line.h }; // 시작점 쪽 → 방향 뒤집기
+    useStore.getState().updateObjects(pageRef.current.id, (objs) => objs.map((o) => (o.id === line.id ? next : o)));
+    lastLine.current = { id: line.id, t: Date.now() };
+    return true;
+  };
+
+  /** 펜 획 마무리: 멈춰서 바뀐 도형 → 화살표 머리 → 자동 인식 → 그냥 획 */
+  const commitDraw = (d: Extract<Drag, { kind: "draw" }>) => {
+    if (d.snap) {
+      shapeLiveRef.current?.setAttribute("d", "");
+      liveRef.current?.setAttribute("d", "");
+      addShape(newShape(d.snap, d.color, d.size));
+      return;
+    }
+    const pts = d.points.map(([x, y]) => [x, y] as XY);
+    if (d.tool === "pen" && tryArrowHead(pts)) {
+      liveRef.current?.setAttribute("d", "");
+      return;
+    }
+    if (d.auto) {
+      const r = recognize(pts, 24 / view.current.z);
+      if (r) {
+        liveRef.current?.setAttribute("d", "");
+        addShape(newShape(r, d.color, d.size));
+        return;
+      }
+    }
+    lastLine.current = null;
+    commitStroke(d);
+  };
+
+  const commitShapeDrag = (d: Extract<Drag, { kind: "shape" }>) => {
+    const st = useStore.getState();
+    const moved = Math.hypot(d.cur[0] - d.start[0], d.cur[1] - d.start[1]) > 8 / view.current.z;
+    if (d.shape === "note") {
+      // 탭만 하면 기본 크기 포스트잇
+      const r = moved ? shapeFromDrag("note", d.start, d.cur, false) : { shape: "note" as const, x: d.start[0] - 110, y: d.start[1] - 90, w: 220, h: 180 };
+      const note: ShapeObj = { ...newShape(r, "#1f2328", 0), size: 0, fill: st.noteColor, fontSize: st.settings.textSize };
+      addShape(note);
+      st.setTool("pen");
+      st.toast("포스트잇을 붙였어요. 위에 바로 쓰면 포스트잇과 함께 움직여요.", "success");
+      return;
+    }
+    if (!moved) return;
+    addShape(newShape(shapeFromDrag(d.shape, d.start, d.cur, false), d.color, d.size));
+  };
+
+  /** 포스트잇을 옮기면 그 위의 필기·도형도 같이 */
+  const withNoteContents = (orig: NoteObj[]): NoteObj[] => {
+    const objs = pageRef.current.objects;
+    const ids = new Set(orig.map((o) => o.id));
+    const out = [...orig];
+    for (const n of orig) {
+      if (n.type !== "shape" || n.shape !== "note") continue;
+      const nb = shapeBox(n);
+      const idx = objs.findIndex((o) => o.id === n.id);
+      for (let i = idx + 1; i < objs.length; i++) {
+        const o = objs[i];
+        if (ids.has(o.id) || o.type === "answer") continue;
+        const b = objBBox(o);
+        const cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+        if (cx >= nb.x && cx <= nb.x + nb.w && cy >= nb.y && cy <= nb.y + nb.h) {
+          ids.add(o.id);
+          out.push(o);
+        }
+      }
+    }
+    return out;
+  };
+
   /** 그리던 획을 페이지에 저장 */
   const commitStroke = (d: Extract<Drag, { kind: "draw" }>) => {
     liveRef.current?.setAttribute("d", "");
@@ -859,6 +1267,7 @@ function PageCanvas({ page }: { page: Page }) {
       size: d.size,
       points: d.points.map(([x, y, p]) => [round2(x), round2(y), d.simulate ? 0.5 : round2(p)] as Point),
     };
+    if (d.tool === "pencil") stroke.alpha = pencilAlpha(d.tilts ?? [], d.rawP ?? []);
     useStore.getState().updateObjects(pageRef.current.id, (objs) => [...objs, stroke]);
     return stroke.id;
   };
@@ -866,7 +1275,7 @@ function PageCanvas({ page }: { page: Page }) {
   const onDoubleClick = (e: React.MouseEvent) => {
     const st = useStore.getState();
     // 그리기 도구가 아니면 어디서든 더블클릭으로 텍스트·셀 편집
-    if (st.tool === "pen" || st.tool === "highlighter" || st.tool === "eraser") return;
+    if (st.tool === "pen" || st.tool === "pencil" || st.tool === "highlighter" || st.tool === "eraser") return;
     const cell = (e.target as HTMLElement).closest<HTMLElement>("[data-cell]");
     if (cell) {
       st.setEditing(`${cell.dataset.table}:${cell.dataset.cell}`);
@@ -875,6 +1284,7 @@ function PageCanvas({ page }: { page: Page }) {
     const [x, y] = toPage(e.clientX, e.clientY);
     const hit = hitTest(x, y);
     if (hit?.type === "text") st.setEditing(hit.id);
+    else if (hit?.type === "shape" && canHoldText(hit)) st.setEditing(hit.id);
   };
 
   /* ----- 지우개: 스트로크 삭제 + 표 선분 지우기(셀 병합) ----- */
@@ -890,6 +1300,21 @@ function PageCanvas({ page }: { page: Page }) {
         if (o.type === "stroke" && o.id !== d.protect && strokeHit(o, ax, ay, bx, by, rad)) {
           changed = true;
           return false;
+        }
+        if (o.type === "shape" || o.type === "sticker") {
+          // 지우개 경로를 따라 점검 (포스트잇은 테두리만 — 안쪽 필기를 지울 때 포스트잇이 지워지지 않게)
+          const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / Math.max(2, rad)));
+          for (let i = 0; i <= n; i++) {
+            const px = ax + ((bx - ax) * i) / n, py = ay + ((by - ay) * i) / n;
+            const hit =
+              o.type === "sticker"
+                ? px >= o.x && px <= o.x + o.w && py >= o.y && py <= o.y + o.h
+                : shapeHit(o.shape === "note" ? { ...o, shape: "rect", fill: null } : o, px, py, rad);
+            if (hit) {
+              changed = true;
+              return false;
+            }
+          }
         }
         return true;
       })
@@ -919,13 +1344,36 @@ function PageCanvas({ page }: { page: Page }) {
     if (!d || d.kind !== "draw" || !el) return;
     const outline = getStroke(d.points, { ...strokeOptions(d.tool, d.size, d.simulate), last: false });
     el.setAttribute("d", outlineToPath(outline));
-    el.setAttribute("fill", d.color);
-    el.setAttribute("opacity", d.tool === "highlighter" ? "0.4" : "1");
+    el.setAttribute("fill", d.tool === "pencil" ? `url(#${grainId(d.color)})` : d.color);
+    el.setAttribute("opacity", d.tool === "highlighter" ? "0.4" : d.tool === "pencil" ? String(pencilAlpha(d.tilts ?? [], d.rawP ?? [])) : "1");
     el.style.mixBlendMode = d.tool === "highlighter" ? "multiply" : "normal";
+  };
+  const renderShapeLive = (square = false) => {
+    const d = drag.current;
+    const el = shapeLiveRef.current;
+    if (!d || !el) return;
+    let r: Recognized | null = null, color = "#111", size = 2;
+    if (d.kind === "draw" && d.snap) {
+      r = d.snap;
+      color = d.color;
+      size = Math.max(2, d.size);
+    } else if (d.kind === "shape") {
+      r = shapeFromDrag(d.shape, d.start, d.cur, square);
+      color = d.color;
+      size = d.size;
+    }
+    if (!r) return el.setAttribute("d", "");
+    el.setAttribute("d", shapePath({ ...r, size }));
+    const note = r.shape === "note";
+    el.setAttribute("fill", note ? useStore.getState().noteColor : "none");
+    el.setAttribute("stroke", note ? "rgba(0,0,0,0.25)" : color);
+    el.setAttribute("stroke-width", String(note ? 1 : size));
   };
   const cancelLive = () => {
     liveRef.current?.setAttribute("d", "");
-    if (drag.current?.kind === "draw") drag.current = null;
+    shapeLiveRef.current?.setAttribute("d", "");
+    clearHold();
+    if (drag.current?.kind === "draw" || drag.current?.kind === "shape") drag.current = null;
   };
   const renderLasso = () => {
     const d = drag.current;
@@ -942,6 +1390,83 @@ function PageCanvas({ page }: { page: Page }) {
   const strokeSel = selectedObjs.filter((o): o is StrokeObj => o.type === "stroke");
   const textSel = selectedObjs.filter((o): o is TextObj => o.type === "text");
   const onlyText = textSel.length > 0 && textSel.length === selectedObjs.length;
+  const shapeSel = selectedObjs.filter((o): o is ShapeObj => o.type === "shape");
+  const noteSel = shapeSel.filter((o) => o.shape === "note");
+  const lineSel = shapeSel.filter(isLinear);
+  const boxSel = shapeSel.filter((o) => !isLinear(o) && o.shape !== "note");
+  const stickerSel = selectedObjs.filter((o): o is StickerObj => o.type === "sticker");
+  const penStrokeSel = strokeSel.filter((o) => o.tool === "pen");
+  const patchSel = (fn: (o: NoteObj) => NoteObj) => st().updateObjects(pid, (objs) => objs.map((o) => (selection.includes(o.id) ? fn(o) : o)));
+
+  /** 선택한 손그림 → 스티커 (보관함에도 저장) */
+  const toSticker = () => {
+    const strokes = strokeSel;
+    const box = strokes.reduce<ReturnType<typeof objBBox> | null>((acc, o) => unionRect(acc, objBBox(o)), null);
+    if (!box) return;
+    const stk = makeSticker(strokes, box, uid());
+    const ids = new Set(strokes.map((o) => o.id));
+    // 스티커는 가장 위에 있던 획 자리로
+    st().updateObjects(pid, (objs) => [...objs.filter((o) => !ids.has(o.id)), stk]);
+    st().addStickerDef({ id: uid(), strokes: stk.strokes, srcW: stk.srcW, srcH: stk.srcH, createdAt: Date.now() });
+    st().setSelection([stk.id]);
+    st().toast("스티커로 만들어 보관함에 넣었어요. 스티커 도구(K)로 어디든 다시 붙일 수 있어요.", "success");
+  };
+
+  /** 선택한 손그림 중 도형처럼 생긴 것을 깔끔한 도형으로 */
+  const tidyShapes = () => {
+    const made: ShapeObj[] = [];
+    const used = new Set<string>();
+    for (const s0 of penStrokeSel) {
+      const r = recognize(s0.points.map(([x, y]) => [x, y] as XY), 18);
+      if (!r) continue;
+      made.push({ ...newShape(r, s0.color, s0.size), id: s0.id });
+      used.add(s0.id);
+    }
+    // 남은 획 중 선 끝의 V는 화살표 머리로
+    const heads = new Set<string>();
+    for (const s0 of penStrokeSel) {
+      if (used.has(s0.id)) continue;
+      for (let i = 0; i < made.length; i++) {
+        const k = matchArrowHead(s0.points.map(([x, y]) => [x, y] as XY), made[i]);
+        if (k === null) continue;
+        const l = made[i];
+        made[i] =
+          k === 1
+            ? { ...l, shape: "arrow", heads: l.shape === "arrow" ? l.heads : 1 }
+            : l.shape === "arrow"
+              ? { ...l, heads: 2 }
+              : { ...l, shape: "arrow", heads: 1, x: l.x + l.w, y: l.y + l.h, w: -l.w, h: -l.h };
+        heads.add(s0.id);
+        break;
+      }
+    }
+    if (!made.length) {
+      st().toast("도형으로 바꿀 만한 그림을 찾지 못했어요. 선·화살표·사각형·원·삼각형·마름모를 알아봐요.", "info");
+      return;
+    }
+    const byId = new Map(made.map((m) => [m.id, m]));
+    st().updateObjects(pid, (objs) => objs.filter((o) => !heads.has(o.id)).map((o) => byId.get(o.id) ?? o));
+    st().setSelection([...selection.filter((id) => !heads.has(id))]);
+    st().toast(`${made.length}개를 도형으로 바꿨어요.`, "success");
+  };
+
+  const unpackStickers = () => {
+    const ids = new Set(stickerSel.map((o) => o.id));
+    const strokes = stickerSel.flatMap((o) => unpackSticker(o, uid));
+    st().updateObjects(pid, (objs) => [...objs.filter((o) => !ids.has(o.id)), ...strokes]);
+    st().setSelection(strokes.map((o) => o.id));
+  };
+
+  const toggleFill = () => {
+    const anyFilled = boxSel.some((o) => o.fill);
+    patchSel((o) => (o.type === "shape" && o.shape !== "note" && !isLinear(o) ? { ...o, fill: anyFilled ? null : withAlpha(o.color, 0.16) } : o));
+  };
+  /** 선 → 화살표 → 양쪽 화살표 → 선 */
+  const cycleHeads = () => {
+    const f = lineSel[0];
+    const next: Pick<ShapeObj, "shape" | "heads"> = f.shape === "line" ? { shape: "arrow", heads: 1 } : f.heads === 2 ? { shape: "line", heads: undefined } : { shape: "arrow", heads: 2 };
+    patchSel((o) => (o.type === "shape" && isLinear(o) ? { ...o, ...next } : o));
+  };
   const setTextSize = (fn: (n: number) => number) =>
     st().updateObjects(pid, (objs) => objs.map((o) => (o.type === "text" && selection.includes(o.id) ? fitTextWidth({ ...o, fontSize: clamp(Math.round(fn(o.fontSize)), 8, 96) }, page.width) : o)));
 
@@ -954,7 +1479,18 @@ function PageCanvas({ page }: { page: Page }) {
     st().updateObjects(pid, (objs) => [...objs, ...copies]);
     st().setSelection(copies.map((c) => c.id));
   };
-  const recolor = (color: string) => st().updateObjects(pid, (objs) => objs.map((o) => (selection.includes(o.id) && o.type === "stroke" ? { ...o, color } : o)));
+  const recolor = (color: string) =>
+    st().updateObjects(pid, (objs) =>
+      objs.map((o) =>
+        !selection.includes(o.id)
+          ? o
+          : o.type === "stroke"
+            ? { ...o, color }
+            : o.type === "shape" && o.shape !== "note"
+              ? { ...o, color, fill: o.fill ? withAlpha(color, 0.16) : null }
+              : o,
+      ),
+    );
   const solveSelection = () => {
     if (!selBox) return;
     const p = 6;
@@ -973,6 +1509,12 @@ function PageCanvas({ page }: { page: Page }) {
 
   /* ----- 렌더 ----- */
   const objs = page.objects;
+  // 연필 결 패턴이 필요한 색: 페이지의 연필 획 + 지금 고른 연필 색
+  const grainColors = useMemo(() => {
+    const set = new Set<string>([pencilColor]);
+    for (const o of objs) if (o.type === "stroke" && o.tool === "pencil") set.add(o.color);
+    return [...set].sort().join("|");
+  }, [objs, pencilColor]);
   const showCursor = tool === "eraser" || penEraserHeld;
   const tplStyle = templateStyle(page);
 
@@ -1002,16 +1544,26 @@ function PageCanvas({ page }: { page: Page }) {
       <div ref={worldRef} className="world">
         <div className="page" style={{ width: page.width, height: page.height, ...tplStyle }}>
           {objs.map((o) => (o.type === "image" ? <ImageView key={o.id} o={o} /> : null))}
+          {objs.map((o) => (o.type === "shape" && o.shape === "note" ? <NoteView key={o.id} o={o} /> : null))}
           {objs.map((o) =>
             o.type === "table" ? <TableView key={o.id} table={o} pageId={pid} tool={tool} selected={selection.includes(o.id)} editingKey={tableEditId === o.id ? tableEditKey : null} /> : null,
           )}
           {objs.map((o) => (o.type === "text" ? <TextView key={o.id} o={o} pageId={pid} editing={editingId === o.id} /> : null))}
 
-          <svg className="ink" width={page.width} height={page.height}>
-            <g className="hl-layer">{objs.map((o) => (o.type === "stroke" && o.tool === "highlighter" ? <StrokePath key={o.id} s={o} /> : null))}</g>
-            <g>{objs.map((o) => (o.type === "stroke" && o.tool === "pen" ? <StrokePath key={o.id} s={o} /> : null))}</g>
-            <path ref={liveRef} />
+          <svg className="ink shapes" width={page.width} height={page.height}>
+            {objs.map((o) => (o.type === "shape" && o.shape !== "note" ? <ShapeView key={o.id} o={o} /> : null))}
           </svg>
+
+          <svg className="ink" width={page.width} height={page.height}>
+            <GrainDefs colors={grainColors} />
+            <g className="hl-layer">{objs.map((o) => (o.type === "stroke" && o.tool === "highlighter" ? <StrokePath key={o.id} s={o} /> : null))}</g>
+            <g>{objs.map((o) => (o.type === "stroke" && o.tool !== "highlighter" ? <StrokePath key={o.id} s={o} /> : null))}</g>
+            <path ref={liveRef} />
+            <path ref={shapeLiveRef} className="shape-live" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+
+          {objs.map((o) => (o.type === "sticker" ? <StickerView key={o.id} o={o} /> : null))}
+          {objs.map((o) => (o.type === "shape" && canHoldText(o) ? <ShapeLabel key={o.id} o={o} pageId={pid} editing={editingId === o.id} /> : null))}
 
           {objs.map((o) => (o.type === "answer" ? <AnswerCard key={o.id} a={o} pageId={pid} /> : null))}
 
@@ -1079,9 +1631,45 @@ function PageCanvas({ page }: { page: Page }) {
                   <span className="sep" />
                 </>
               )}
-              {strokeSel.length > 0 &&
+              {(strokeSel.length > 0 || lineSel.length > 0 || boxSel.length > 0) &&
                 PEN_COLORS.slice(0, 5).map((c) => <button key={c} className="swatch-btn" title="색 바꾸기" onClick={() => recolor(c)}><span style={{ background: c }} /></button>)}
-              {strokeSel.length > 0 && <span className="sep" />}
+              {noteSel.length > 0 &&
+                NOTE_COLORS.map((c) => (
+                  <button key={c} className="swatch-btn note" title="포스트잇 색" onClick={() => patchSel((o) => (o.type === "shape" && o.shape === "note" ? { ...o, fill: c } : o))}>
+                    <span style={{ background: c }} />
+                  </button>
+                ))}
+              {(strokeSel.length > 0 || shapeSel.length > 0) && <span className="sep" />}
+              {boxSel.length > 0 && (
+                <button title="채우기 켜기/끄기" className={boxSel.some((o) => o.fill) ? "on" : ""} onClick={toggleFill}>
+                  <PaintBucket size={15} />
+                </button>
+              )}
+              {lineSel.length > 0 && (
+                <button title="화살표 머리 (없음 → 한쪽 → 양쪽)" onClick={cycleHeads}>
+                  {lineSel[0].shape === "arrow" && lineSel[0].heads === 2 ? <MoveHorizontal size={16} /> : <MoveRight size={16} />}
+                </button>
+              )}
+              {shapeSel.length === 1 && canHoldText(shapeSel[0]) && (
+                <button title="글자 넣기 (더블탭)" onClick={() => st().setEditing(shapeSel[0].id)}>
+                  <Type size={15} /> 글자
+                </button>
+              )}
+              {penStrokeSel.length > 0 && (
+                <button title="손으로 그린 선·화살표·도형을 깔끔하게" onClick={tidyShapes}>
+                  <Shapes size={15} /> 도형으로
+                </button>
+              )}
+              {strokeSel.length > 0 && (
+                <button title="선택한 그림을 스티커로 (보관함에 저장)" onClick={toSticker}>
+                  <Sticker size={15} /> 스티커로
+                </button>
+              )}
+              {stickerSel.length > 0 && (
+                <button title="스티커를 다시 획으로 풀기" onClick={unpackStickers}>
+                  <Ungroup size={15} /> 풀기
+                </button>
+              )}
               {strokeSel.some((s) => s.tool === "pen") && (
                 <button className="convert-btn" title="손글씨를 텍스트로 변환" onClick={() => {
                   const ids = strokeSel.filter((s) => s.tool === "pen").map((s) => s.id);

@@ -23,7 +23,7 @@ export function Sidebar() {
       for (const pid of nb.pageIds) {
         const p = pages[pid];
         if (!p) continue;
-        const texts = [p.title, nb.title, ...p.objects.flatMap((o) => (o.type === "text" ? [o.text] : o.type === "table" ? Object.values(o.cells) : o.type === "answer" ? [o.content] : []))];
+        const texts = [p.title, nb.title, ...p.objects.flatMap((o) => (o.type === "text" ? [o.text] : o.type === "shape" && o.text ? [o.text] : o.type === "table" ? Object.values(o.cells) : o.type === "answer" ? [o.content] : []))];
         const hit = texts.find((t) => t.toLowerCase().includes(query));
         if (hit) {
           const i = hit.toLowerCase().indexOf(query);

@@ -1,20 +1,27 @@
 import { useState } from "react";
-import { Pointer, Eraser, Hand, Highlighter, Lasso, PenLine, ScanText, Sparkles, Table2, Type, BookOpen } from "lucide-react";
-import { useStore, PEN_COLORS, HL_COLORS } from "../store";
+import { Pointer, Pencil, Eraser, Hand, Highlighter, Lasso, PenLine, ScanText, Sparkles, Table2, Type, BookOpen, Shapes, Sticker, X, Wand2, Square, Circle, Triangle, Diamond, Minus, MoveRight, StickyNote } from "lucide-react";
+import { useStore, PEN_COLORS, PENCIL_COLORS, HL_COLORS } from "../store";
+import { NOTE_COLORS, SHAPE_LABELS } from "../shapes";
+import { strokeOpacity, strokePath } from "../geometry";
+import type { ShapeTool, StickerDef } from "../types";
 import { TextSizeSelect } from "./TextSizeSelect";
 import type { Tool } from "../types";
 
 const TOOLS: { id: Tool; label: string; key: string; icon: React.ReactNode }[] = [
   { id: "pen", label: "펜", key: "P", icon: <PenLine size={19} /> },
+  { id: "pencil", label: "연필 (눕히면 음영)", key: "N", icon: <Pencil size={19} /> },
   { id: "highlighter", label: "형광펜", key: "H", icon: <Highlighter size={19} /> },
   { id: "eraser", label: "지우개 (표 선을 지우면 셀 병합)", key: "E", icon: <Eraser size={19} /> },
   { id: "select", label: "올가미 선택", key: "V", icon: <Lasso size={19} /> },
   { id: "text", label: "텍스트", key: "T", icon: <Type size={19} /> },
   { id: "table", label: "표", key: "B", icon: <Table2 size={19} /> },
+  { id: "shape", label: "도형·화살표·포스트잇", key: "S", icon: <Shapes size={19} /> },
+  { id: "sticker", label: "스티커", key: "K", icon: <Sticker size={19} /> },
   { id: "hand", label: "화면 이동", key: "Space", icon: <Hand size={19} /> },
 ];
 
 const PEN_SIZES = [2, 4, 7];
+const PENCIL_SIZES = [1.5, 2.5, 4];
 const HL_SIZES = [14, 22, 32];
 const ERASER_SIZES = [8, 14, 28];
 
@@ -61,17 +68,22 @@ export function Toolbar() {
 function ToolOptions() {
   const tool = useStore((s) => s.tool);
   const pen = useStore((s) => s.pen);
+  const pencil = useStore((s) => s.pencil);
   const hl = useStore((s) => s.highlighter);
   const eraserSize = useStore((s) => s.eraserSize);
   const recent = useStore((s) => s.recentColors);
   const setToolStyle = useStore((s) => s.setToolStyle);
   const setEraserSize = useStore((s) => s.setEraserSize);
 
-  if (tool === "pen" || tool === "highlighter" || tool === "text") {
-    const key = tool === "highlighter" ? "highlighter" : "pen";
-    const style = key === "pen" ? pen : hl;
-    const palette = key === "pen" ? PEN_COLORS : HL_COLORS;
-    const extra = key === "pen" ? recent.filter((c) => !palette.includes(c)).slice(0, 3) : [];
+  if (tool === "shape") return <ShapeOptions />;
+  if (tool === "sticker") return <StickerTray />;
+  if (tool === "pen" || tool === "pencil" || tool === "highlighter" || tool === "text") {
+    const key = tool === "highlighter" ? "highlighter" : tool === "pencil" ? "pencil" : "pen";
+    const style = key === "pen" ? pen : key === "pencil" ? pencil : hl;
+    const palette = key === "pencil" ? PENCIL_COLORS : key === "pen" ? PEN_COLORS : HL_COLORS;
+    const extra = key !== "highlighter" ? recent.filter((c) => !palette.includes(c)).slice(0, 3) : [];
+    const sizes = key === "pen" ? PEN_SIZES : key === "pencil" ? PENCIL_SIZES : HL_SIZES;
+    const dot = (sz: number) => Math.min(18, sz * (key === "pen" ? 1.6 : key === "pencil" ? 2.4 : 0.55));
     return (
       <div className="tool-options">
         {[...palette, ...extra].map((c) => (
@@ -86,12 +98,14 @@ function ToolOptions() {
             <TextSizeSelect compact />
           </>
         )}
+        {tool === "pen" && <span className="hint compact">끝에서 펜을 잠깐 멈추면 도형으로</span>}
+        {tool === "pencil" && <span className="hint compact">세게 누르면 진하게 · 펜을 눕히면 넓게 음영</span>}
         {tool !== "text" && (
           <>
             <span className="divider" />
-            {(key === "pen" ? PEN_SIZES : HL_SIZES).map((s) => (
+            {sizes.map((s) => (
               <button key={s} className={`size-btn ${style.size === s ? "active" : ""}`} onClick={() => setToolStyle(key, { size: s })} data-tip={`굵기 ${s}`}>
-                <span style={{ width: Math.min(18, s * (key === "pen" ? 1.6 : 0.55)), height: Math.min(18, s * (key === "pen" ? 1.6 : 0.55)), background: key === "pen" ? style.color : style.color }} />
+                <span style={{ width: dot(s), height: dot(s), background: style.color }} />
               </button>
             ))}
           </>
@@ -174,6 +188,90 @@ function AiHint() {
       <button className={`chip ${count ? "on" : ""}`} onClick={() => setPanel("materials")}>
         <BookOpen size={14} /> 강의자료 {count ? `${count}개 참조` : "없음"}
       </button>
+    </div>
+  );
+}
+
+const SHAPE_ICONS: Record<ShapeTool, React.ReactNode> = {
+  auto: <Wand2 size={17} />,
+  rect: <Square size={17} />,
+  ellipse: <Circle size={17} />,
+  triangle: <Triangle size={17} />,
+  diamond: <Diamond size={17} />,
+  line: <Minus size={17} />,
+  arrow: <MoveRight size={17} />,
+  note: <StickyNote size={17} />,
+};
+
+function ShapeOptions() {
+  const shapeTool = useStore((s) => s.shapeTool);
+  const setShapeTool = useStore((s) => s.setShapeTool);
+  const pen = useStore((s) => s.pen);
+  const setToolStyle = useStore((s) => s.setToolStyle);
+  const noteColor = useStore((s) => s.noteColor);
+  const setNoteColor = useStore((s) => s.setNoteColor);
+  return (
+    <div className="tool-options">
+      {(Object.keys(SHAPE_ICONS) as ShapeTool[]).map((k) => (
+        <button key={k} className={`size-btn shape-pick ${shapeTool === k ? "active" : ""}`} onClick={() => setShapeTool(k)} data-tip={SHAPE_LABELS[k]}>
+          {SHAPE_ICONS[k]}
+        </button>
+      ))}
+      <span className="divider" />
+      {shapeTool === "note"
+        ? NOTE_COLORS.map((c) => (
+            <button key={c} className={`swatch ${noteColor === c ? "active" : ""}`} style={{ "--c": c } as React.CSSProperties} onClick={() => setNoteColor(c)} aria-label={`포스트잇 색 ${c}`} />
+          ))
+        : PEN_COLORS.map((c) => (
+            <button key={c} className={`swatch ${pen.color === c ? "active" : ""}`} style={{ "--c": c } as React.CSSProperties} onClick={() => setToolStyle("pen", { color: c })} aria-label={`색상 ${c}`} />
+          ))}
+      <span className="divider" />
+      <span className="hint">
+        {shapeTool === "auto"
+          ? "손으로 그리면 선·화살표·사각형·원·삼각형·마름모로 바뀌어요 · 선 끝에 V를 그리면 화살표"
+          : shapeTool === "note"
+            ? "탭하면 포스트잇, 끌면 원하는 크기 · 위에 쓴 필기는 함께 움직여요"
+            : "끌어서 그리기 · Shift = 정사각형/수평선"}
+      </span>
+    </div>
+  );
+}
+
+function StickerThumb({ d }: { d: StickerDef }) {
+  return (
+    <svg viewBox={`0 0 ${d.srcW} ${d.srcH}`} className="sticker-thumb">
+      {d.strokes.map((s) => (
+        <path key={s.id} d={strokePath(s)} fill={s.color} opacity={strokeOpacity(s)} />
+      ))}
+    </svg>
+  );
+}
+
+function StickerTray() {
+  const stickers = useStore((s) => s.stickers);
+  const active = useStore((s) => s.activeStickerId);
+  const setActive = useStore((s) => s.setActiveSticker);
+  const remove = useStore((s) => s.removeStickerDef);
+  if (!stickers.length)
+    return (
+      <div className="tool-options">
+        <span className="hint">보관함이 비어 있어요 · 그림을 올가미(V)로 감싼 뒤 "스티커로"를 누르면 여기 모여요</span>
+      </div>
+    );
+  return (
+    <div className="tool-options sticker-tray">
+      {stickers.map((d) => (
+        <div key={d.id} className={`sticker-item ${active === d.id ? "active" : ""}`}>
+          <button onClick={() => setActive(d.id)} aria-label="이 스티커 고르기">
+            <StickerThumb d={d} />
+          </button>
+          <button className="sticker-del" onClick={() => remove(d.id)} aria-label="보관함에서 삭제">
+            <X size={11} />
+          </button>
+        </div>
+      ))}
+      <span className="divider" />
+      <span className="hint">고른 뒤 페이지를 탭하면 붙어요</span>
     </div>
   );
 }

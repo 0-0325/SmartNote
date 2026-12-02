@@ -1,12 +1,15 @@
 import { create } from "zustand";
-import type { Conversion, Material, NoteObj, Notebook, Page, Settings, Template, Tool } from "./types";
-import { loadAll, saveMeta, savePageObjects, deletePageObjects } from "./db";
+import type { Conversion, Material, NoteObj, Notebook, Page, Settings, ShapeTool, StickerDef, Template, Tool } from "./types";
+import { loadAll, saveMeta, savePageObjects, deletePageObjects, loadStickers, saveStickers } from "./db";
+import { NOTE_COLORS } from "./shapes";
 import { debounce, uid } from "./util";
 
 export const PAGE_W = 1200;
 export const PAGE_H = 1600;
 
 export const PEN_COLORS = ["#1f2328", "#2156d1", "#d1302f", "#1d8a4e", "#8a3ffc", "#e0761a"];
+/** 연필: 흑연 회색 + 색연필 */
+export const PENCIL_COLORS = ["#3a3a3a", "#2b5fd9", "#d33a35", "#2a8f55", "#8a4fe0", "#e07a1f"];
 export const HL_COLORS = ["#ffe066", "#8ce99a", "#74c0fc", "#ffa8c5", "#ffc078"];
 export const NOTEBOOK_COLORS = ["#111111", "#4a4a4a", "#7a7a7a", "#2e2e2e", "#a0a0a0", "#5e5e5e", "#8c8c8c"];
 
@@ -38,10 +41,19 @@ interface State {
   tool: Tool;
   prevTool: Tool;
   pen: ToolStyle;
+  pencil: ToolStyle;
   highlighter: ToolStyle;
   eraserSize: number;
   recentColors: string[];
   tableSize: { rows: number; cols: number };
+  /** 도형 도구에서 고른 모양 */
+  shapeTool: ShapeTool;
+  /** 새 포스트잇 색 */
+  noteColor: string;
+  /** 스티커 보관함 (기기에 저장, 모든 노트 공용) */
+  stickers: StickerDef[];
+  /** 스티커 도구로 붙일 스티커 */
+  activeStickerId: string | null;
   selection: string[];
   editingId: string | null;
   conversion: Conversion | null;
@@ -76,9 +88,14 @@ interface State {
   redo(): void;
 
   setTool(t: Tool): void;
-  setToolStyle(tool: "pen" | "highlighter", patch: Partial<ToolStyle>): void;
+  setToolStyle(tool: "pen" | "pencil" | "highlighter", patch: Partial<ToolStyle>): void;
   setEraserSize(n: number): void;
   setTableSize(s: { rows: number; cols: number }): void;
+  setShapeTool(t: ShapeTool): void;
+  setNoteColor(c: string): void;
+  addStickerDef(d: StickerDef): void;
+  removeStickerDef(id: string): void;
+  setActiveSticker(id: string | null): void;
   setSelection(ids: string[]): void;
   setEditing(id: string | null): void;
   setConversion(c: Conversion | null): void;
@@ -99,7 +116,7 @@ const dirtyPages = new Set<string>();
 const deletedPages = new Set<string>();
 
 function loadSettings(): Settings {
-  const def: Settings = { apiKey: "", effort: "high", theme: "system", penOnly: true, penOnlyTouched: false, textSize: 20, convertMatchHandwriting: false };
+  const def: Settings = { apiKey: "", effort: "high", theme: "system", penOnly: true, penOnlyTouched: false, textSize: 20, convertMatchHandwriting: false, pinchRotate: true };
   try {
     const saved = { ...def, ...JSON.parse(localStorage.getItem("smartnote:settings") ?? "{}") } as Settings;
     if (!saved.penOnlyTouched) saved.penOnly = true;
@@ -244,10 +261,15 @@ export const useStore = create<State>()((set, get) => ({
   tool: "pen",
   prevTool: "pen",
   pen: { color: PEN_COLORS[0], size: 4 },
+  pencil: { color: PENCIL_COLORS[0], size: 2.5 },
   highlighter: { color: HL_COLORS[0], size: 22 },
   eraserSize: 14,
   recentColors: [],
   tableSize: { rows: 3, cols: 3 },
+  shapeTool: "auto",
+  noteColor: NOTE_COLORS[0],
+  stickers: [],
+  activeStickerId: null,
   selection: [],
   editingId: null,
   conversion: null,
@@ -268,6 +290,9 @@ export const useStore = create<State>()((set, get) => ({
       console.warn("저장된 노트를 불러올 수 없습니다 (브라우저 저장소 차단)", e);
     }
     const { meta, pages } = loadedData;
+    loadStickers()
+      .then((stickers) => set({ stickers, activeStickerId: stickers[0]?.id ?? null }))
+      .catch(() => {});
     const migrated = migrateSampleText(pages);
     if (meta && meta.notebooks.length) {
       set({
@@ -516,6 +541,27 @@ export const useStore = create<State>()((set, get) => ({
 
   setTableSize(tableSize) {
     set({ tableSize });
+  },
+
+  setShapeTool(shapeTool) {
+    set({ shapeTool });
+  },
+  setNoteColor(noteColor) {
+    set({ noteColor });
+  },
+  addStickerDef(d) {
+    const stickers = [d, ...get().stickers].slice(0, 60);
+    set({ stickers, activeStickerId: d.id });
+    saveStickers(stickers).catch(() => {});
+  },
+  removeStickerDef(id) {
+    const stickers = get().stickers.filter((x) => x.id !== id);
+    const active = get().activeStickerId === id ? stickers[0]?.id ?? null : get().activeStickerId;
+    set({ stickers, activeStickerId: active });
+    saveStickers(stickers).catch(() => {});
+  },
+  setActiveSticker(activeStickerId) {
+    set({ activeStickerId });
   },
 
   setSelection(selection) {

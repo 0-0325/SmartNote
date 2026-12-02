@@ -23,7 +23,7 @@ export async function convertRegion(pageId: string, polygon: [number, number][] 
 
   const strokes = page.objects.filter(
     (o): o is StrokeObj =>
-      o.type === "stroke" && o.tool === "pen" && (strokeIds ? strokeIds.includes(o.id) : objInLasso(o, polygon!)),
+      o.type === "stroke" && o.tool !== "highlighter" && (strokeIds ? strokeIds.includes(o.id) : objInLasso(o, polygon!)),
   );
   if (!strokes.length) {
     st.toast("둘러싼 영역에 손글씨(펜 획)가 없습니다.", "info");

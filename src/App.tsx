@@ -12,7 +12,7 @@ import { uid } from "./util";
 import { cancelConversion } from "./handwriting";
 
 const initialTheme = document.documentElement.dataset.theme;
-const TOOL_KEYS: Record<string, Tool> = { p: "pen", h: "highlighter", e: "eraser", v: "select", t: "text", b: "table", a: "ai", c: "convert" };
+const TOOL_KEYS: Record<string, Tool> = { p: "pen", n: "pencil", h: "highlighter", e: "eraser", v: "select", t: "text", b: "table", a: "ai", c: "convert", s: "shape", k: "sticker" };
 
 export default function App() {
   const loaded = useStore((s) => s.loaded);
@@ -111,9 +111,9 @@ export default function App() {
       }
       if (e.key === "[" || e.key === "]") {
         const d = e.key === "]" ? 1 : -1;
-        if (st.tool === "pen" || st.tool === "highlighter") {
+        if (st.tool === "pen" || st.tool === "pencil" || st.tool === "highlighter") {
           const cur = st[st.tool].size;
-          st.setToolStyle(st.tool, { size: Math.max(1, Math.min(48, cur + d * (st.tool === "pen" ? 1 : 4))) });
+          st.setToolStyle(st.tool, { size: Math.max(1, Math.min(48, cur + d * (st.tool === "highlighter" ? 4 : 1))) });
         } else if (st.tool === "eraser") st.setEraserSize(Math.max(4, Math.min(60, st.eraserSize + d * 4)));
         return;
       }
@@ -123,7 +123,7 @@ export default function App() {
         if (i >= 0 && i < nb.pageIds.length) st.openPage(nb.pageIds[i]);
         return;
       }
-      if (TOOL_KEYS[k] && !e.altKey) st.setTool(TOOL_KEYS[k]);
+      if (TOOL_KEYS[k] && !e.altKey && !mod) st.setTool(TOOL_KEYS[k]);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

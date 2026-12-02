@@ -1,17 +1,33 @@
 import { getStroke } from "perfect-freehand";
 import type { NoteObj, Point, Rect, StrokeObj, TableObj } from "./types";
 import { textHeight } from "./text";
+import { scaleShape, shapeBox } from "./shapes";
 export { textHeight };
 
 /* ---------------- 스트로크 ---------------- */
 
 const pathCache = new WeakMap<Point[], string>();
 
+/** 연필: perfect-freehand 굵기 배율. 점의 pressure 자리에 '굵기 값'(0~1)을 저장 → 폭 = 2 × 배율 × size × 값 */
+const PENCIL_SCALE = 2.5;
+
 export function strokeOptions(tool: StrokeObj["tool"], size: number, simulate: boolean) {
+  if (tool === "pencil") return { size: size * PENCIL_SCALE, thinning: 1, smoothing: 0.5, streamline: 0.4, simulatePressure: false, last: true };
   return tool === "highlighter"
     ? { size, thinning: 0, smoothing: 0.6, streamline: 0.6, simulatePressure: false, last: true }
     : { size, thinning: 0.55, smoothing: 0.55, streamline: 0.45, simulatePressure: simulate, last: true };
 }
+
+/** 획의 최대 굵기 (지우개 판정·영역 계산용) */
+export function strokeWidth(s: StrokeObj): number {
+  if (s.tool !== "pencil") return s.size;
+  let m = 0;
+  for (const p of s.points) if (p[2] > m) m = p[2];
+  return Math.max(1, 2 * PENCIL_SCALE * s.size * m);
+}
+
+/** 획 불투명도 */
+export const strokeOpacity = (s: StrokeObj) => (s.tool === "highlighter" ? 0.4 : s.tool === "pencil" ? (s.alpha ?? 0.88) : 1);
 
 export function outlineToPath(outline: number[][]): string {
   if (outline.length < 2) return "";
@@ -206,7 +222,7 @@ export function objBBox(o: NoteObj): Rect {
   switch (o.type) {
     case "stroke": {
       const b = bboxOfPoints(o.points);
-      const pad = o.size / 2 + 1;
+      const pad = strokeWidth(o) / 2 + 1;
       return { x: b.x - pad, y: b.y - pad, w: b.w + pad * 2, h: b.h + pad * 2 };
     }
     case "text":
@@ -217,6 +233,13 @@ export function objBBox(o: NoteObj): Rect {
       return { x: o.x, y: o.y, w: tableWidth(o), h: tableHeight(o) };
     case "answer":
       return { x: o.x, y: o.y, w: o.w, h: o.collapsed ? 44 : 200 };
+    case "shape": {
+      const b = shapeBox(o);
+      const pad = o.shape === "arrow" ? Math.max(12, o.size * 4.5) : o.size / 2 + 1;
+      return { x: b.x - pad, y: b.y - pad, w: b.w + pad * 2, h: b.h + pad * 2 };
+    }
+    case "sticker":
+      return { x: o.x, y: o.y, w: o.w, h: o.h };
   }
 }
 
@@ -247,6 +270,10 @@ export function scaleObj<T extends NoteObj>(o: T, ox: number, oy: number, s: num
         rowHeights: o.rowHeights.map((h) => h * s),
         fontSize: Math.max(6, o.fontSize * s),
       };
+    case "shape":
+      return scaleShape(o, ox, oy, s) as T;
+    case "sticker":
+      return { ...o, x: sx(o.x), y: sy(o.y), w: o.w * s, h: o.h * s };
     default:
       return translateObj(o, sx((o as { x: number }).x) - (o as { x: number }).x, sy((o as { y: number }).y) - (o as { y: number }).y);
   }
@@ -254,7 +281,7 @@ export function scaleObj<T extends NoteObj>(o: T, ox: number, oy: number, s: num
 
 /** 지우개: 스트로크가 점(px,py) 반경 rad 안에 닿는지 */
 export function strokeHit(s: StrokeObj, ax: number, ay: number, bx: number, by: number, rad: number) {
-  const r = rad + s.size / 2;
+  const r = rad + strokeWidth(s) / 2;
   const pts = s.points;
   if (pts.length === 1) return distToSegment(pts[0][0], pts[0][1], ax, ay, bx, by) < r;
   for (let i = 1; i < pts.length; i++) {

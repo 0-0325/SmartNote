@@ -1,5 +1,7 @@
-import type { NoteObj, Page, Rect, TableObj, Template, TextObj } from "./types";
-import { prefix, strokePath, tableGroups, tableSegments } from "./geometry";
+import type { NoteObj, Page, Rect, ShapeObj, StickerObj, TableObj, Template, TextObj } from "./types";
+import { isLinear, shapeBox, shapePath } from "./shapes";
+import { prefix, strokeOpacity, strokePath, tableGroups, tableSegments } from "./geometry";
+import { GRAIN_TILE, grainTile } from "./pencil";
 
 import { FONT_FAMILY, wrapText } from "./text";
 export { FONT_FAMILY, wrapText };
@@ -102,27 +104,112 @@ function drawTable(ctx: CanvasRenderingContext2D, t: TableObj) {
   ctx.restore();
 }
 
+function drawShape(ctx: CanvasRenderingContext2D, o: ShapeObj) {
+  ctx.save();
+  const path = new Path2D(shapePath(o));
+  if (o.shape === "note") {
+    ctx.shadowColor = "rgba(0,0,0,0.18)";
+    ctx.shadowBlur = 10;
+    ctx.shadowOffsetY = 3;
+    ctx.fillStyle = o.fill ?? "#fff3a6";
+    ctx.fill(path);
+  } else {
+    if (o.fill && !isLinear(o)) {
+      ctx.fillStyle = o.fill;
+      ctx.fill(path);
+    }
+    ctx.strokeStyle = o.color;
+    ctx.lineWidth = o.size;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.stroke(path);
+  }
+  ctx.restore();
+}
+
+function drawShapeLabel(ctx: CanvasRenderingContext2D, o: ShapeObj) {
+  if (!o.text) return;
+  const b = shapeBox(o);
+  const fs = o.fontSize ?? 18;
+  ctx.save();
+  ctx.font = `${fs}px ${FONT_FAMILY}`;
+  ctx.fillStyle = o.shape === "note" ? o.color : o.color;
+  ctx.textBaseline = "middle";
+  const lh = fs * 1.4;
+  const lines = wrapText(ctx, o.text, b.w - 20);
+  if (o.shape === "note") {
+    ctx.textAlign = "left";
+    lines.forEach((l, i) => ctx.fillText(l, b.x + 12, b.y + 12 + lh / 2 + i * lh));
+  } else {
+    ctx.textAlign = "center";
+    const top = b.y + b.h / 2 - ((lines.length - 1) * lh) / 2;
+    lines.forEach((l, i) => ctx.fillText(l, b.x + b.w / 2, top + i * lh));
+  }
+  ctx.restore();
+}
+
+function drawSticker(ctx: CanvasRenderingContext2D, o: StickerObj) {
+  ctx.save();
+  ctx.translate(o.x, o.y);
+  ctx.scale(o.w / o.srcW, o.h / o.srcH);
+  const paths = o.strokes.map((s) => new Path2D(strokePath(s)));
+  // 흰 테두리 + 그림자
+  ctx.shadowColor = "rgba(0,0,0,0.22)";
+  ctx.shadowBlur = 8;
+  ctx.shadowOffsetY = 2;
+  ctx.strokeStyle = "#fff";
+  ctx.lineJoin = "round";
+  ctx.lineWidth = 12;
+  paths.forEach((p) => ctx.stroke(p));
+  ctx.shadowColor = "transparent";
+  paths.forEach((p) => {
+    ctx.fillStyle = "#fff";
+    ctx.fill(p);
+  });
+  o.strokes.forEach((s, i) => {
+    ctx.save();
+    ctx.fillStyle = s.color;
+    ctx.globalAlpha = strokeOpacity(s);
+    ctx.fill(paths[i]);
+    ctx.restore();
+  });
+  ctx.restore();
+}
+
 export async function drawObjects(ctx: CanvasRenderingContext2D, objs: NoteObj[]) {
   const images = await Promise.all(objs.map((o) => (o.type === "image" ? loadImage(o.src).catch(() => null) : null)));
   // 순서: 이미지 → 표 → 텍스트 → 형광펜 → 펜 (화면 렌더와 동일)
   objs.forEach((o, i) => {
     if (o.type === "image" && images[i]) ctx.drawImage(images[i]!, o.x, o.y, o.w, o.h);
   });
+  objs.forEach((o) => o.type === "shape" && o.shape === "note" && drawShape(ctx, o));
+  objs.forEach((o) => o.type === "shape" && o.shape !== "note" && drawShape(ctx, o));
   objs.forEach((o) => o.type === "table" && drawTable(ctx, o));
   objs.forEach((o) => o.type === "text" && drawText(ctx, o));
-  for (const tool of ["highlighter", "pen"] as const) {
+  // 형광펜 먼저, 그다음 펜·연필을 그린 순서대로
+  for (const hl of [true, false]) {
     for (const o of objs) {
-      if (o.type !== "stroke" || o.tool !== tool) continue;
+      if (o.type !== "stroke" || (o.tool === "highlighter") !== hl) continue;
       ctx.save();
       ctx.fillStyle = o.color;
-      if (tool === "highlighter") {
+      if (o.tool === "highlighter") {
         ctx.globalAlpha = 0.4;
         ctx.globalCompositeOperation = "multiply";
+      } else if (o.tool === "pencil") {
+        // 연필: 종이 결 텍스처로 칠함 (타일 96px = 페이지 48단위)
+        const pat = ctx.createPattern(grainTile(o.color), "repeat");
+        if (pat) {
+          pat.setTransform(new DOMMatrix().scale(GRAIN_TILE / 96));
+          ctx.fillStyle = pat;
+        }
+        ctx.globalAlpha = strokeOpacity(o);
       }
       ctx.fill(new Path2D(strokePath(o)));
       ctx.restore();
     }
   }
+  objs.forEach((o) => o.type === "sticker" && drawSticker(ctx, o));
+  objs.forEach((o) => o.type === "shape" && drawShapeLabel(ctx, o));
 }
 
 /**

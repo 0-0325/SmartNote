@@ -3,7 +3,7 @@ import { Trash2, X } from "lucide-react";
 import type { TableObj, Tool } from "../types";
 import { prefix, tableGroups, tableSegments } from "../geometry";
 import { useStore } from "../store";
-import { useView } from "../viewport";
+import { screenDeltaToPage, useView, viewApi } from "../viewport";
 
 interface Props {
   table: TableObj;
@@ -54,10 +54,9 @@ function TableViewInner({ table: t, pageId, tool, editingKey, selected }: Props)
     const W0 = W, H0 = H;
     let moved = false;
     const move = (ev: PointerEvent) => {
-      const z = useView.getState().zoom;
-      const dx = (ev.clientX - sx) / z, dy = (ev.clientY - sy) / z;
+      const [dx, dy] = screenDeltaToPage(ev.clientX - sx, ev.clientY - sy);
       if (!moved) {
-        if (Math.hypot(dx, dy) * z < 4) return;
+        if (Math.hypot(ev.clientX - sx, ev.clientY - sy) < 4) return;
         moved = true;
         useStore.getState().checkpoint(pageId);
       }
@@ -97,9 +96,8 @@ function TableViewInner({ table: t, pageId, tool, editingKey, selected }: Props)
       el.removeEventListener("pointerup", up);
       el.removeEventListener("pointercancel", up);
       if (!moved && ev.type === "pointerup" && h.edge) {
-        const r = rootRef.current!.getBoundingClientRect();
-        const z = useView.getState().zoom;
-        setTab({ x: (ev.clientX - r.left) / z, y: (ev.clientY - r.top) / z });
+        const [px, py] = viewApi.clientToPage(ev.clientX, ev.clientY);
+        setTab({ x: px - t.x, y: py - t.y });
       }
     };
     el.addEventListener("pointermove", move);

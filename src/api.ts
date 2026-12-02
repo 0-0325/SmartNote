@@ -1,6 +1,6 @@
 import type { Material, Settings } from "./types";
 import { SYSTEM_PROMPT, TRANSCRIBE_PROMPT, buildUserText } from "../shared/prompts";
-import { getSample, isArtifact, isNative, localMaterials, sampleErrorMessage } from "./runtime";
+import { getSample, isArtifact, useDirectApi, localMaterials, sampleErrorMessage } from "./runtime";
 import { dataUrlToBlob, extractPdfText, packMaterials, readAsDataUrl } from "./materials";
 
 function headers(settings: Settings, json = true): HeadersInit {
@@ -48,7 +48,7 @@ export async function deleteMaterial(fileId: string, settings: Settings) {
 }
 
 export async function transcribe(image: string, settings: Settings, signal?: AbortSignal): Promise<string> {
-  if (isNative) {
+  if (useDirectApi) {
     const { transcribeDirect } = await import("./directApi");
     return transcribeDirect(image, settings, signal);
   }
@@ -96,7 +96,7 @@ export function solve(
     solveViaSample(args, settings, h, ctrl.signal);
     return ctrl;
   }
-  if (isNative) {
+  if (useDirectApi) {
     import("./directApi").then(({ solveDirect }) => solveDirect(args, settings, h, ctrl.signal));
     return ctrl;
   }

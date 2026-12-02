@@ -3,10 +3,12 @@ export type Point = [number, number, number]; // x, y, pressure
 export interface StrokeObj {
   id: string;
   type: "stroke";
-  tool: "pen" | "highlighter";
+  tool: "pen" | "highlighter" | "pencil";
   color: string;
   size: number;
   points: Point[];
+  /** 연필: 획 불투명도 (기울여 칠하면 옅음) */
+  alpha?: number;
 }
 
 export interface TextObj {
@@ -65,7 +67,58 @@ export interface AnswerObj {
   materialNames: string[];
 }
 
-export type NoteObj = StrokeObj | TextObj | ImageObj | TableObj | AnswerObj;
+export type ShapeKind = "line" | "arrow" | "rect" | "ellipse" | "triangle" | "diamond" | "note";
+
+/**
+ * 도형·화살표·포스트잇.
+ * - line/arrow: (x,y)가 시작점, (x+w, y+h)가 끝점 (w,h는 음수일 수 있음)
+ * - 나머지: (x,y,w,h) 상자 (w,h > 0)
+ */
+export interface ShapeObj {
+  id: string;
+  type: "shape";
+  shape: ShapeKind;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** 선 색 (포스트잇은 글자 색) */
+  color: string;
+  /** 선 굵기 */
+  size: number;
+  /** 채우기 색 (없으면 null). 포스트잇은 종이 색 */
+  fill: string | null;
+  /** 화살표 머리: 1 = 끝점, 2 = 양쪽 */
+  heads?: 1 | 2;
+  /** 도형 안 글자 */
+  text?: string;
+  fontSize?: number;
+}
+
+/** 스티커: 손그림을 하나로 묶은 객체 (흰 테두리 + 그림자) */
+export interface StickerObj {
+  id: string;
+  type: "sticker";
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** 원본 크기(srcW×srcH) 기준 로컬 좌표의 획 */
+  strokes: StrokeObj[];
+  srcW: number;
+  srcH: number;
+}
+
+/** 스티커 보관함 항목 (노트와 상관없이 기기에 보관) */
+export interface StickerDef {
+  id: string;
+  strokes: StrokeObj[];
+  srcW: number;
+  srcH: number;
+  createdAt: number;
+}
+
+export type NoteObj = StrokeObj | TextObj | ImageObj | TableObj | AnswerObj | ShapeObj | StickerObj;
 
 export type Template = "blank" | "lined" | "grid" | "dot";
 
@@ -108,7 +161,10 @@ export interface Material {
   createdAt: number;
 }
 
-export type Tool = "select" | "pen" | "highlighter" | "eraser" | "text" | "table" | "ai" | "convert" | "hand";
+export type Tool = "select" | "pen" | "pencil" | "highlighter" | "eraser" | "text" | "table" | "ai" | "convert" | "hand" | "shape" | "sticker";
+
+/** 도형 도구에서 고른 모양. auto = 손으로 그리면 알아서 인식 */
+export type ShapeTool = "auto" | ShapeKind;
 
 export interface Settings {
   apiKey: string;
@@ -121,6 +177,8 @@ export interface Settings {
   textSize: number;
   /** true면 손글씨 변환 시 손글씨 크기를 따라감 */
   convertMatchHandwriting: boolean;
+  /** 두 손가락으로 비틀어 화면 회전 */
+  pinchRotate: boolean;
 }
 
 /** 손글씨 → 텍스트 변환 미리보기 */

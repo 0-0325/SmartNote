@@ -7,7 +7,7 @@ import { Check, ChevronDown, ChevronUp, Copy, GripHorizontal, Loader2, RefreshCw
 import type { AnswerObj } from "../types";
 import { splitVerdict } from "../api";
 import { useStore } from "../store";
-import { useView } from "../viewport";
+import { screenDeltaToPage } from "../viewport";
 import { cancelSolve, solveRegion } from "../aiSolve";
 
 const VERDICT_UI = {
@@ -32,8 +32,8 @@ function AnswerCardInner({ a, pageId }: { a: AnswerObj; pageId: string }) {
     useStore.getState().checkpoint(pageId);
     const sx = e.clientX, sy = e.clientY, ox = a.x, oy = a.y;
     const move = (ev: PointerEvent) => {
-      const z = useView.getState().zoom;
-      update({ x: ox + (ev.clientX - sx) / z, y: oy + (ev.clientY - sy) / z }, false);
+      const [dx, dy] = screenDeltaToPage(ev.clientX - sx, ev.clientY - sy);
+      update({ x: ox + dx, y: oy + dy }, false);
     };
     const up = () => {
       el.removeEventListener("pointermove", move);

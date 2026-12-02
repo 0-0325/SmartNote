@@ -1,5 +1,5 @@
 import { createStore, get, set, del } from "idb-keyval";
-import type { Material, Notebook, Page } from "./types";
+import type { Material, Notebook, Page, StickerDef } from "./types";
 
 const store = createStore("smartnote", "kv");
 
@@ -35,4 +35,12 @@ export async function savePageObjects(page: Page) {
 
 export async function deletePageObjects(pageId: string) {
   await del(`objs:${pageId}`, store);
+}
+
+export async function loadStickers(): Promise<StickerDef[]> {
+  return (await get<StickerDef[]>("stickers", store)) ?? [];
+}
+
+export async function saveStickers(list: StickerDef[]) {
+  await set("stickers", list, store);
 }

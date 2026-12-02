@@ -25,8 +25,14 @@ export const isArtifact = claudeUse !== null;
 /** 설치형 안드로이드 앱(APK) 안에서 실행 중인지 — 서버 없이 기기에서 API 직접 호출 */
 export const isNative = !isArtifact && Capacitor.isNativePlatform();
 
+/** 홈 화면에 추가해 쓰는 웹앱 (`npm run build:web`) — 서버 없이 브라우저에서 API 직접 호출 */
+export const isWebApp = !isArtifact && !isNative && import.meta.env.MODE === "web";
+
+/** 기기에서 Anthropic API를 직접 호출 (키는 이 기기에만 저장) */
+export const useDirectApi = isNative || isWebApp;
+
 /** 강의자료를 기기에서 읽어 쓰는 모드 (서버 Files API 대신) */
-export const localMaterials = isArtifact || isNative;
+export const localMaterials = isArtifact || useDirectApi;
 
 let samplePromise: Promise<SampleFn | null> | null = null;
 export function getSample(): Promise<SampleFn | null> {
