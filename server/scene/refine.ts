@@ -1,0 +1,273 @@
+/**
+ * 모델의 1차 결과(Detection: 무엇이 대략 어디에)를 원본 픽셀에 맞춰 씬 그래프(SceneDoc)로 만든다.
+ *
+ *  1. sticker: 상자 안 잉크를 통째로 가져가고 그 영역을 잘라 이미지로 보관
+ *  2. shape:   상자 안 잉크에 타원·사각형을 맞추고, 테두리 근처 픽셀만 가져감 (안의 글자는 남김)
+ *  3. 나머지:  남은 잉크를 연결 요소로 나눠, 색이 같고 가장 많이 겹치는 객체에 붙임
+ *  4. 객체마다 정밀 기하: 실제 잉크 경계, 중심선 SVG path, 획 굵기, 대표 색, 연결선 끝점
+ */
+import type {
+  Box, Detection, DetectedObject, SceneDoc, SceneObject, SceneRelation, Vec2,
+} from "../../shared/scene.js";
+import { SCENE_VERSION } from "../../shared/scene.js";
+import {
+  type Ellipse, type Ink, type Raster, colorClass, components, ellipseAnchor, ellipseDistance, encodePng,
+  extractInk, fitEllipse, hexOf, parseColor, sameColor, skeletonize, toPathD, tracePolylines,
+} from "./raster.js";
+
+export interface RefineResult {
+  doc: SceneDoc;
+  /** 사람이 확인할 만한 문제 (놓친 잉크, 빈 객체 등) */
+  warnings: string[];
+}
+
+const clampBox = (b: Box, W: number, H: number): Box => {
+  const x = Math.max(0, Math.floor(b.x)), y = Math.max(0, Math.floor(b.y));
+  return { x, y, w: Math.max(1, Math.min(W, Math.ceil(b.x + b.w)) - x), h: Math.max(1, Math.min(H, Math.ceil(b.y + b.h)) - y) };
+};
+const pad = (b: Box, k: number): Box => ({ x: b.x - k, y: b.y - k, w: b.w + 2 * k, h: b.h + 2 * k });
+const toBox = ([x, y, w, h]: number[]): Box => ({ x, y, w, h });
+const area = (b: Box) => b.w * b.h;
+const overlap = (a: Box, b: Box) =>
+  Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+const round = (n: number) => Math.round(n * 10) / 10;
+
+export function refine(raster: Raster, det: Detection, opts: { name: string; model: string }): RefineResult {
+  const { width: W, height: H } = raster;
+  const ink: Ink = extractInk(raster);
+  const owner = new Int32Array(W * H).fill(-1);
+  const warnings: string[] = [];
+  const objs = det.objects;
+  const owned: number[][] = objs.map(() => []);
+  const claim = (oi: number, p: number) => {
+    if (owner[p] !== -1) return;
+    owner[p] = oi;
+    owned[oi].push(p);
+  };
+  const inkIn = (b: Box) => {
+    const c = clampBox(b, W, H);
+    const out: number[] = [];
+    for (let y = c.y; y < c.y + c.h; y++) for (let x = c.x; x < c.x + c.w; x++) if (ink.mask[y * W + x]) out.push(y * W + x);
+    return out;
+  };
+  const xy = (p: number): Vec2 => [p % W, (p / W) | 0];
+
+  /* 1. sticker: 상자 안 잉크 전부 */
+  objs.forEach((o, i) => {
+    if (o.type === "sticker") for (const p of inkIn(pad(toBox(o.bbox), 4))) claim(i, p);
+  });
+
+  /* 2. shape: 테두리만 */
+  const ellipses = new Map<string, Ellipse>();
+  const rects = new Map<string, Box>();
+  objs.forEach((o, i) => {
+    if (o.type !== "shape") return;
+    const b = toBox(o.bbox);
+    const cand = inkIn(pad(b, Math.max(8, 0.1 * Math.max(b.w, b.h)))).filter((p) => owner[p] === -1);
+    if (o.shapeKind === "ellipse") {
+      let e: Ellipse = { cx: b.x + b.w / 2, cy: b.y + b.h / 2, rx: b.w / 2, ry: b.h / 2 };
+      // 처음에는 넓은 띠, 맞출수록 좁힌다
+      for (const band of [0.3, 12, 7]) {
+        const tol = band < 1 ? band * Math.min(e.rx, e.ry) : band;
+        const ring = cand.filter((p) => ellipseDistance(e, ...xy(p)) <= tol).map(xy);
+        const next = fitEllipse(ring, e);
+        if (!next) break;
+        e = next;
+      }
+      ellipses.set(o.id, e);
+      for (const p of cand) if (ellipseDistance(e, ...xy(p)) <= 6) claim(i, p);
+    } else {
+      // 사각형 계열: 상자 테두리에서 가까운 잉크의 실제 범위로 맞춘다
+      const near = cand.filter((p) => {
+        const [x, y] = xy(p);
+        return Math.min(Math.abs(x - b.x), Math.abs(x - b.x - b.w), Math.abs(y - b.y), Math.abs(y - b.y - b.h)) <= 0.15 * Math.min(b.w, b.h);
+      });
+      const xs = near.map((p) => p % W), ys = near.map((p) => (p / W) | 0);
+      const r = near.length
+        ? { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) }
+        : b;
+      rects.set(o.id, r);
+      for (const p of cand) {
+        const [x, y] = xy(p);
+        const d = Math.min(Math.abs(x - r.x), Math.abs(x - r.x - r.w), Math.abs(y - r.y), Math.abs(y - r.y - r.h));
+        if (d <= 6) claim(i, p);
+      }
+    }
+  });
+
+  /* 3. 남은 잉크: 연결 요소 → 색이 맞고 가장 많이 겹치는 객체 */
+  const loose: { box: Box; n: number }[] = [];
+  for (const comp of components(ink, owner)) {
+    let best = -1, bestScore = 0;
+    objs.forEach((o, i) => {
+      if (o.type === "shape" || o.type === "sticker") return;
+      const ob = pad(toBox(o.bbox), 4);
+      const ov = overlap(comp.box, ob) / Math.max(1, area(comp.box));
+      if (ov <= 0) return;
+      const colorOk = sameColor(comp.cls, colorClass(...parseColor(o.color)));
+      if (!colorOk && comp.pixels.length > 40) return; // 큰 조각은 색이 맞아야 한다
+      // 겹침이 우선, 같으면 더 작은(구체적인) 상자
+      const score = ov + (colorOk ? 0.5 : 0) + 1e-7 / Math.max(1, area(ob));
+      if (score > bestScore) (bestScore = score), (best = i);
+    });
+    if (best >= 0) for (const p of comp.pixels) claim(best, p);
+    else if (comp.pixels.length > 40) loose.push({ box: comp.box, n: comp.pixels.length });
+  }
+  for (const l of loose)
+    warnings.push(`어느 객체에도 속하지 않은 잉크 ${l.n}px: [${l.box.x}, ${l.box.y}, ${l.box.w}, ${l.box.h}]`);
+
+  /* 4. 객체마다 기하 */
+  const byId = new Map(objs.map((o, i) => [o.id, i]));
+  const scene: SceneObject[] = [];
+  objs.forEach((o: DetectedObject, i) => {
+    const px = owned[i];
+    if (!px.length) warnings.push(`${o.id}(${o.type}): 잉크를 찾지 못해 모델의 상자를 그대로 씀`);
+    const xs = px.map((p) => p % W), ys = px.map((p) => (p / W) | 0);
+    const tight: Box = px.length
+      ? { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs) + 1, h: Math.max(...ys) - Math.min(...ys) + 1 }
+      : toBox(o.bbox);
+    let r = 0, g = 0, bl = 0;
+    for (const p of px) (r += raster.rgba[p * 4]), (g += raster.rgba[p * 4 + 1]), (bl += raster.rgba[p * 4 + 2]);
+    // 안티앨리어싱으로 옅어진 가장자리 대신 진한 픽셀의 평균을 대표 색으로
+    const dark = px.filter((p) => Math.min(raster.rgba[p * 4], raster.rgba[p * 4 + 1], raster.rgba[p * 4 + 2]) < 160);
+    const src = dark.length > px.length * 0.2 ? dark : px;
+    r = g = bl = 0;
+    for (const p of src) (r += raster.rgba[p * 4]), (g += raster.rgba[p * 4 + 1]), (bl += raster.rgba[p * 4 + 2]);
+    const color = src.length ? hexOf(r / src.length, g / src.length, bl / src.length) : "#000000";
+    const skel = skeletonize(px, W);
+    const lines = tracePolylines(skel, W);
+    const strokeWidth = round(skel.length ? Math.min(12, Math.max(1, px.length / skel.length)) : 2);
+    const inkD = toPathD(lines);
+    const base = {
+      id: o.id, bbox: tight, color, strokeWidth, confidence: o.confidence, ...(o.note ? { note: o.note } : {}),
+    };
+
+    switch (o.type) {
+      case "text": {
+        const nLines = Math.max(1, (o.text ?? "").split("\n").length);
+        scene.push({ ...base, type: "text", text: o.text ?? "", fontSize: round(Math.max(8, (tight.h / nLines) * 0.8)), ink: inkD });
+        break;
+      }
+      case "shape": {
+        const e = ellipses.get(o.id);
+        const rb = rects.get(o.id);
+        const geometry = e
+          ? { cx: round(e.cx), cy: round(e.cy), rx: round(e.rx), ry: round(e.ry) }
+          : {
+              points: (o.shapeKind === "diamond"
+                ? [[rb!.x + rb!.w / 2, rb!.y], [rb!.x + rb!.w, rb!.y + rb!.h / 2], [rb!.x + rb!.w / 2, rb!.y + rb!.h], [rb!.x, rb!.y + rb!.h / 2]]
+                : o.shapeKind === "triangle"
+                  ? [[rb!.x + rb!.w / 2, rb!.y], [rb!.x + rb!.w, rb!.y + rb!.h], [rb!.x, rb!.y + rb!.h]]
+                  : [[rb!.x, rb!.y], [rb!.x + rb!.w, rb!.y], [rb!.x + rb!.w, rb!.y + rb!.h], [rb!.x, rb!.y + rb!.h]]
+              ).map(([x, y]) => [round(x), round(y)] as Vec2),
+            };
+        const bbox = e ? { x: round(e.cx - e.rx), y: round(e.cy - e.ry), w: round(2 * e.rx), h: round(2 * e.ry) } : tight;
+        scene.push({ ...base, bbox, type: "shape", kind: o.shapeKind ?? "other", geometry, children: o.children ?? [], ink: inkD });
+        break;
+      }
+      case "connector": {
+        // 주축(PCA)을 따라 가장 먼 두 점 = 선의 양 끝
+        const pts = px.map(xy);
+        const n = Math.max(1, pts.length);
+        const mx = pts.reduce((a, p) => a + p[0], 0) / n, my = pts.reduce((a, p) => a + p[1], 0) / n;
+        let sxx = 0, syy = 0, sxy = 0;
+        for (const [x, y] of pts) (sxx += (x - mx) ** 2), (syy += (y - my) ** 2), (sxy += (x - mx) * (y - my));
+        const ang = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+        const ux = Math.cos(ang), uy = Math.sin(ang);
+        let tmin = Infinity, tmax = -Infinity;
+        const perp: number[] = [];
+        for (const [x, y] of pts) {
+          const t = (x - mx) * ux + (y - my) * uy;
+          tmin = Math.min(tmin, t);
+          tmax = Math.max(tmax, t);
+          perp.push(-(x - mx) * uy + (y - my) * ux);
+        }
+        let a: Vec2 = [mx + ux * tmin, my + uy * tmin];
+        let b: Vec2 = [mx + ux * tmax, my + uy * tmax];
+        const centerOf = (id: string | null): Vec2 | null => {
+          const k = id == null ? undefined : byId.get(id);
+          if (k === undefined) return null;
+          const e = ellipses.get(id!);
+          if (e) return [e.cx, e.cy];
+          const bb = toBox(objs[k].bbox);
+          return [bb.x + bb.w / 2, bb.y + bb.h / 2];
+        };
+        // a가 from 쪽이 되도록
+        const fc = centerOf(o.fromId);
+        if (fc && Math.hypot(b[0] - fc[0], b[1] - fc[1]) < Math.hypot(a[0] - fc[0], a[1] - fc[1])) [a, b] = [b, a];
+        const snap = (id: string | null, p: Vec2, other: Vec2): Vec2 => {
+          const e = id ? ellipses.get(id) : undefined;
+          return e ? ellipseAnchor(e, other) : p;
+        };
+        const tc = centerOf(o.toId);
+        const pa = snap(o.fromId, a, tc ?? b), pb = snap(o.toId, b, fc ?? a);
+        perp.sort((p, q) => p - q);
+        const q = (k: number) => perp[Math.min(perp.length - 1, Math.floor(k * perp.length))] ?? 0;
+        const style = o.lineStyle ?? "single";
+        const gap = style === "double" ? round(Math.max(0, q(0.95) - q(0.05) - strokeWidth)) : 0;
+        scene.push({
+          ...base, type: "connector",
+          from: { id: o.fromId, point: [round(pa[0]), round(pa[1])] },
+          to: { id: o.toId, point: [round(pb[0]), round(pb[1])] },
+          style, gap,
+          arrowheads: { start: o.arrowhead === "start" || o.arrowhead === "both", end: o.arrowhead === "end" || o.arrowhead === "both" },
+          label: null, ink: inkD,
+        });
+        break;
+      }
+      case "path":
+        scene.push({
+          ...base, type: "path", role: o.pathRole ?? "other", d: inkD || `M${tight.x} ${tight.y}`,
+          arrowhead: o.arrowhead, fromId: o.fromId, toId: o.pointsTo ?? o.toId,
+        });
+        break;
+      case "sticker": {
+        const crop = clampBox(pad(tight, 6), W, H);
+        scene.push({
+          ...base, bbox: crop, type: "sticker",
+          image: "data:image/png;base64," + encodePng(raster, crop).toString("base64"),
+          caption: o.caption ?? "",
+        });
+        break;
+      }
+    }
+  });
+
+  /* 관계: 모델이 준 것 + 객체 필드에서 유도한 것 (중복 제거) */
+  const relations: SceneRelation[] = [];
+  const key = new Set<string>();
+  const add = (r: SceneRelation) => {
+    const k = `${r.kind}|${r.from}|${r.to}`;
+    if (key.has(k) || !byId.has(r.from) || !byId.has(r.to)) return;
+    key.add(k);
+    relations.push(r);
+  };
+  for (const r of det.relations) add({ kind: r.kind, from: r.from, to: r.to, ...(r.note ? { note: r.note } : {}) });
+  for (const o of scene) {
+    if (o.type === "shape") for (const c of o.children) add({ kind: "contains", from: o.id, to: c });
+    if (o.type === "connector") {
+      if (o.from.id) add({ kind: "connects", from: o.id, to: o.from.id });
+      if (o.to.id) add({ kind: "connects", from: o.id, to: o.to.id });
+    }
+    if (o.type === "path" && o.toId) add({ kind: "points_to", from: o.id, to: o.toId });
+  }
+  // 연결선에 붙은 설명 글은 connector.label에도 적어 둔다 (편집기에서 선과 함께 움직이게)
+  for (const r of relations)
+    if (r.kind === "labels") {
+      const c = scene.find((o) => o.id === r.to);
+      const t = scene.find((o) => o.id === r.from);
+      if (c?.type === "connector" && t?.type === "text") c.label = t.id;
+    }
+
+  return {
+    doc: {
+      version: SCENE_VERSION,
+      source: { name: opts.name, width: W, height: H },
+      caption: det.caption,
+      objects: scene,
+      relations,
+      generator: { model: opts.model, pipeline: "smartnote-scene/1 (vision detect → pixel refine)", createdAt: new Date().toISOString() },
+    },
+    warnings,
+  };
+}
