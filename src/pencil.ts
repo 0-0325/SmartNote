@@ -9,7 +9,7 @@ const TILE_PX = 96;
 export const GRAIN_TILE = 48;
 
 /** 연필 획의 기본 불투명도 */
-export const PENCIL_ALPHA = 0.88;
+export const PENCIL_ALPHA = 1;
 /** 연필 획 굵기 상한 배율 (눕혔을 때) — 지우개 판정·영역 계산용 */
 export const PENCIL_MAX_SCALE = 4;
 
@@ -33,7 +33,7 @@ function grainNoise(): Float32Array {
       const at = (dx: number, dy: number) => raw[((y + dy + TILE_PX) % TILE_PX) * TILE_PX + ((x + dx + TILE_PX) % TILE_PX)];
       const v = at(0, 0) * 0.5 + (at(-1, 0) + at(1, 0)) * 0.17 + (at(0, -1) + at(0, 1)) * 0.08;
       // 대부분은 진하게, 군데군데 종이가 비치도록
-      out[y * TILE_PX + x] = v < 0.34 ? v * 0.6 : 0.55 + (v - 0.34) * 0.68;
+      out[y * TILE_PX + x] = v < 0.22 ? 0.25 + v * 1.5 : 0.8 + (v - 0.22) * 0.26;
     }
   }
   noise = out;
@@ -114,6 +114,7 @@ export function pencilAlpha(tilts: number[], pressures: number[]): number {
   const avg = (a: number[]) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0);
   const t = avg(tilts);
   const p = pressures.length ? avg(pressures) : 0.5;
-  const a = PENCIL_ALPHA * (0.7 + 0.3 * Math.min(1, p / 0.6)) * (1 - 0.5 * t);
+  // 살살 0.55 → 세게(필압 0.6 이상) 1.0
+  const a = PENCIL_ALPHA * (0.55 + 0.45 * Math.min(1, p / 0.6)) * (1 - 0.5 * t);
   return Math.round(Math.max(0.25, Math.min(PENCIL_ALPHA, a)) * 100) / 100;
 }

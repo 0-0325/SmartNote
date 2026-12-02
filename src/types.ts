@@ -179,6 +179,11 @@ export interface Settings {
   convertMatchHandwriting: boolean;
   /** 두 손가락으로 비틀어 화면 회전 */
   pinchRotate: boolean;
+  /** 펜·연필로 크게 그린 도형을 떼면 자동으로 도형으로 */
+  autoShapes: boolean;
+  /** 도구 모음 위치·접힘 */
+  toolbarDock: "top" | "right" | "bottom";
+  toolbarCollapsed: boolean;
 }
 
 /** 손글씨 → 텍스트 변환 미리보기 */

@@ -27,7 +27,7 @@ export function strokeWidth(s: StrokeObj): number {
 }
 
 /** 획 불투명도 */
-export const strokeOpacity = (s: StrokeObj) => (s.tool === "highlighter" ? 0.4 : s.tool === "pencil" ? (s.alpha ?? 0.88) : 1);
+export const strokeOpacity = (s: StrokeObj) => (s.tool === "highlighter" ? 0.4 : s.tool === "pencil" ? (s.alpha ?? 0.9) : 1);
 
 export function outlineToPath(outline: number[][]): string {
   if (outline.length < 2) return "";

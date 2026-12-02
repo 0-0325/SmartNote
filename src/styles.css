@@ -2180,11 +2180,26 @@ textarea.shape-label.editing:not(.note) {
 }
 
 /* ---------------- iPad · Apple Pencil ---------------- */
-.canvas-wrap,
-.toolbar,
-.sel-toolbar {
+/* 앱 화면의 글자는 펜·손가락으로 선택되지 않게 (필기 중 도구 이름에 글자 선택이 걸려 획이 끊기는 문제) */
+html,
+body {
+  -webkit-user-select: none;
+  user-select: none;
   -webkit-touch-callout: none; /* 길게 누를 때 뜨는 메뉴·돋보기 막기 */
   -webkit-tap-highlight-color: transparent;
+}
+input,
+textarea,
+select,
+[contenteditable="true"] {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+.toolbar,
+.topbar,
+.sel-toolbar {
+  touch-action: none;
 }
 @media (pointer: coarse) {
   /* 손가락·펜으로 누르기 쉽게 */
@@ -2198,4 +2213,114 @@ textarea.shape-label.editing:not(.note) {
   display: inline-flex;
   align-items: center;
   gap: 3px;
+}
+
+/* ---------------- 도구 모음 위치(위·오른쪽·아래)·접기 ---------------- */
+.tool-grip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 40px;
+  border-radius: 8px;
+  color: var(--text-3);
+  cursor: grab;
+  touch-action: none;
+}
+.tool-grip:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+.tool-btn.fold {
+  min-width: 30px;
+  color: var(--text-3);
+}
+.toolbar.dock-bottom {
+  top: auto;
+  bottom: 14px;
+  flex-direction: column-reverse;
+}
+.toolbar.dock-right {
+  top: 50%;
+  left: auto;
+  right: 14px;
+  transform: translateY(-50%);
+  flex-direction: row-reverse;
+  align-items: center;
+  max-width: none;
+  max-height: calc(100% - 24px);
+}
+.toolbar.dock-right .tool-group {
+  flex-direction: column;
+  max-height: calc(100vh - 140px);
+  overflow-y: auto;
+}
+.toolbar.dock-right .tool-options {
+  flex-direction: column;
+  flex-wrap: wrap;
+  max-height: calc(100vh - 160px);
+  padding: 8px 5px;
+}
+.toolbar.dock-right .divider {
+  width: 22px;
+  height: 1px;
+  margin: 4px 0;
+}
+.toolbar.dock-right .tool-grip {
+  width: 40px;
+  height: 24px;
+}
+.toolbar.dock-right .tool-grip svg {
+  transform: rotate(90deg);
+}
+.toolbar.dock-right .tool-btn.ai,
+.toolbar.dock-right .tool-btn.convert {
+  padding: 0;
+}
+.toolbar.dock-right .tool-btn.ai span,
+.toolbar.dock-right .tool-btn.convert span,
+.toolbar.dock-right .tool-options .hint {
+  display: none;
+}
+.toolbar.dock-right [data-tip]:hover::after {
+  top: 50%;
+  left: auto;
+  right: calc(100% + 8px);
+  transform: translateY(-50%);
+}
+.toolbar.dock-bottom [data-tip]:hover::after {
+  top: auto;
+  bottom: calc(100% + 8px);
+}
+.toolbar.dragging {
+  opacity: 0.88;
+}
+.toolbar.dragging .tool-grip {
+  cursor: grabbing;
+}
+.dock-preview {
+  position: absolute;
+  z-index: 14;
+  pointer-events: none;
+  border-radius: 16px;
+  background: rgba(var(--accent-rgb), 0.1);
+  border: 2px dashed rgba(var(--accent-rgb), 0.45);
+}
+.dock-preview.dock-top {
+  top: 8px;
+  left: 20%;
+  right: 20%;
+  height: 60px;
+}
+.dock-preview.dock-bottom {
+  bottom: 8px;
+  left: 20%;
+  right: 20%;
+  height: 60px;
+}
+.dock-preview.dock-right {
+  right: 8px;
+  top: 15%;
+  bottom: 15%;
+  width: 60px;
 }

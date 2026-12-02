@@ -97,11 +97,77 @@ export interface Recognized {
   heads?: 1 | 2;
 }
 
+/** 점 p에서 꺾은선(닫힘 여부 선택)까지 최단 거리 */
+function distToPolyline(p: XY, poly: XY[], closed: boolean) {
+  let m = Infinity;
+  const n = closed ? poly.length : poly.length - 1;
+  for (let i = 0; i < n; i++) {
+    const a = poly[i], b = poly[(i + 1) % poly.length];
+    const d = distToSegment(p[0], p[1], a[0], a[1], b[0], b[1]);
+    if (d < m) m = d;
+  }
+  return m;
+}
+
+/** 일정 간격으로 다시 뽑기 */
+function resample(pts: XY[], n: number): XY[] {
+  const L = pathLength(pts);
+  if (L === 0 || pts.length < 2) return pts.slice();
+  const step = L / (n - 1);
+  const out: XY[] = [pts[0]];
+  let acc = 0;
+  for (let i = 1; i < pts.length && out.length < n; i++) {
+    let a = pts[i - 1];
+    const b = pts[i];
+    let seg = dist(a, b);
+    while (acc + seg >= step && out.length < n) {
+      const t = (step - acc) / seg;
+      const q: XY = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+      out.push(q);
+      a = q;
+      seg = dist(a, b);
+      acc = 0;
+    }
+    acc += seg;
+  }
+  while (out.length < n) out.push(pts[pts.length - 1]);
+  return out;
+}
+
+/** 상자에 맞춘 후보 도형의 외곽 (닫힌 다각형) */
+function outlineOf(kind: "rect" | "ellipse" | "diamond" | "triUp" | "triDown", b: Rect): XY[] {
+  const { x, y, w, h } = b;
+  switch (kind) {
+    case "rect":
+      return [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+    case "diamond":
+      return [[x + w / 2, y], [x + w, y + h / 2], [x + w / 2, y + h], [x, y + h / 2]];
+    case "triUp":
+      return [[x + w / 2, y], [x + w, y + h], [x, y + h]];
+    case "triDown":
+      return [[x, y], [x + w, y], [x + w / 2, y + h]];
+    case "ellipse": {
+      const out: XY[] = [];
+      for (let i = 0; i < 48; i++) {
+        const t = (i / 48) * Math.PI * 2;
+        out.push([x + w / 2 + (w / 2) * Math.cos(t), y + h / 2 + (h / 2) * Math.sin(t)]);
+      }
+      return out;
+    }
+  }
+}
+
+/** 닫힌 다각형 둘레를 고르게 n개 점으로 */
+function sampleOutline(poly: XY[], n: number): XY[] {
+  return resample([...poly, poly[0]], n);
+}
+
 /**
  * 손으로 그린 한 획을 도형으로 인식. 모르겠으면 null.
- * minSize: 이보다 작은 획은 글씨일 가능성이 커서 무시
+ * - 닫힌 도형은 후보(사각형·원·마름모·삼각형)마다 '획 ↔ 후보 외곽' 양방향 평균 거리를 재서 가장 잘 맞는 것을 고름
+ * - strict: 펜을 떼기만 했을 때(자동) — 더 확실한 경우만
  */
-export function recognize(raw: XY[], minSize = 18): Recognized | null {
+export function recognize(raw: XY[], minSize = 18, strict = false): Recognized | null {
   if (raw.length < 2) return null;
   const pts = dedupe(raw);
   if (pts.length < 2) return null;
@@ -112,12 +178,12 @@ export function recognize(raw: XY[], minSize = 18): Recognized | null {
   const s = pts[0], e = pts[pts.length - 1];
 
   // 1) 직선
-  if (dist(s, e) / L > 0.93) {
+  if (dist(s, e) / L > (strict ? 0.97 : 0.93)) {
     const [a, c] = snapLine(s, e);
     return { shape: "line", x: a[0], y: a[1], w: c[0] - a[0], h: c[1] - a[1] };
   }
 
-  // 2) 한 번에 그린 화살표: 곧게 뻗은 몸통 + 끝에서 짧게 꺾인 머리
+  // 2) 한 번에 그린 화살표: 곧은 몸통 + 끝에서 뒤로 꺾인 머리 (한쪽 날개만 / 양쪽 날개 / 날개 사이 왕복 모두)
   {
     let tip = 0, far = 0;
     for (let i = 0; i < pts.length; i++) {
@@ -127,77 +193,72 @@ export function recognize(raw: XY[], minSize = 18): Recognized | null {
         tip = i;
       }
     }
-    if (tip > 1 && tip < pts.length - 2) {
+    if (tip > 1 && tip < pts.length - 1 && far > minSize) {
+      const T = pts[tip];
       const shaft = pathLength(pts.slice(0, tip + 1));
       const tail = pts.slice(tip);
       const tailLen = pathLength(tail);
-      const tailSpread = Math.max(...tail.map((p) => dist(p, pts[tip])));
-      if (far / shaft > 0.9 && tailLen < far * 0.75 && tailSpread > far * 0.06 && tailSpread < far * 0.4) {
-        const [a, c] = snapLine(s, pts[tip]);
+      const ux = (T[0] - s[0]) / far, uy = (T[1] - s[1]) / far;
+      // 머리의 점들은 끝점 뒤쪽(몸통 쪽)에, 몸통에서 너무 멀지 않게
+      let behind = true, spread = 0;
+      for (const p of tail) {
+        const along = (p[0] - T[0]) * ux + (p[1] - T[1]) * uy;
+        if (along > far * 0.06) behind = false;
+        spread = Math.max(spread, dist(p, T));
+      }
+      if (behind && shaft / far < 1.1 && tailLen < far * 1.3 && spread > far * 0.07 && spread < far * 0.45) {
+        const [a, c] = snapLine(s, T);
         return { shape: "arrow", x: a[0], y: a[1], w: c[0] - a[0], h: c[1] - a[1], heads: 1 };
       }
     }
   }
 
-  // 3) 닫힌 도형
+  // 3) 닫힌 도형: 끝이 시작 근처로 돌아와야 함
+  const big = Math.max(b.w, b.h);
   const gap = dist(s, e);
-  if (gap > Math.max(0.28 * Math.max(b.w, b.h), 16)) return null;
-  if (L < 2.2 * Math.max(b.w, b.h)) return null; // 왔다 갔다 한 선
+  if (gap > Math.max(0.3 * big, 16)) return null;
+  if (L < 2.2 * big) return null; // 왔다 갔다 한 선
+  if (Math.min(b.w, b.h) < 0.12 * big) return null; // 너무 납작하면 선
 
-  const closed = [...pts, s];
-  let poly = dp(closed, 0.075 * diag);
-  // 시작=끝 중복 제거 후, 거의 일직선(170° 근처)인 꼭짓점 제거
-  if (poly.length > 1 && dist(poly[0], poly[poly.length - 1]) < 0.1 * diag) poly = poly.slice(0, -1);
-  let changed = true;
-  while (changed && poly.length > 3) {
-    changed = false;
-    for (let i = 0; i < poly.length; i++) {
-      const a = poly[(i - 1 + poly.length) % poly.length], c = poly[(i + 1) % poly.length];
-      if (angleAt(a, poly[i], c) > 150 || dist(a, poly[i]) < 0.08 * diag) {
-        poly.splice(i, 1);
-        changed = true;
-        break;
-      }
+  const P = resample(pts, 96);
+  const kinds = ["rect", "ellipse", "diamond", "triUp", "triDown"] as const;
+  let best: (typeof kinds)[number] | null = null, bestScore = Infinity;
+  for (const k of kinds) {
+    const outline = outlineOf(k, b);
+    let d1 = 0;
+    for (const p of P) d1 += distToPolyline(p, outline, true);
+    d1 /= P.length;
+    // 반대로: 후보 외곽이 획으로 다 덮였는지 (모서리를 빼먹으면 점수가 나빠짐)
+    const O = sampleOutline(outline, 64);
+    let d2 = 0;
+    for (const q of O) d2 += distToPolyline(q, P, false);
+    d2 /= O.length;
+    const score = (d1 + d2) / 2 / diag;
+    if (score < bestScore) {
+      bestScore = score;
+      best = k;
     }
   }
+  if (!best || bestScore > (strict ? 0.045 : 0.075)) return null;
 
-  // 원/타원: 중심에서의 정규화된 거리가 고른지
   const cx = b.x + b.w / 2, cy = b.y + b.h / 2;
-  const rx = Math.max(1, b.w / 2), ry = Math.max(1, b.h / 2);
-  let dev = 0;
-  for (const [x, y] of pts) dev += Math.abs(Math.hypot((x - cx) / rx, (y - cy) / ry) - 1);
-  dev /= pts.length;
-
-  if (poly.length === 3 && dev > 0.1) {
-    // 꼭대기가 위인지 아래인지
-    const top = poly.filter(([, y]) => y < cy).length;
-    const apexUp = top === 1;
-    return apexUp
-      ? { shape: "triangle", x: b.x, y: b.y, w: b.w, h: b.h }
-      : { shape: "triangle", x: b.x, y: b.y + b.h, w: b.w, h: -b.h }; // h<0 → 뒤집힌 삼각형
+  switch (best) {
+    case "ellipse":
+      // 거의 정원이면 정원으로
+      if (Math.abs(b.w - b.h) < 0.12 * big) {
+        const d = (b.w + b.h) / 2;
+        return { shape: "ellipse", x: cx - d / 2, y: cy - d / 2, w: d, h: d };
+      }
+      return { shape: "ellipse", x: b.x, y: b.y, w: b.w, h: b.h };
+    case "rect":
+      return { shape: "rect", x: b.x, y: b.y, w: b.w, h: b.h };
+    case "diamond":
+      return { shape: "diamond", x: b.x, y: b.y, w: b.w, h: b.h };
+    case "triUp":
+      return { shape: "triangle", x: b.x, y: b.y, w: b.w, h: b.h };
+    case "triDown":
+      return { shape: "triangle", x: b.x, y: b.y + b.h, w: b.w, h: -b.h }; // h<0 → 뒤집힌 삼각형
   }
-  if (poly.length === 4 && dev > 0.08) {
-    // 마름모: 꼭짓점이 상자 변의 가운데 근처
-    const mids: XY[] = [
-      [cx, b.y],
-      [b.x + b.w, cy],
-      [cx, b.y + b.h],
-      [b.x, cy],
-    ];
-    const nearMid = poly.filter((p) => mids.some((m) => dist(p, m) < 0.22 * Math.max(b.w, b.h))).length;
-    if (nearMid >= 3) return { shape: "diamond", x: b.x, y: b.y, w: b.w, h: b.h };
-    return { shape: "rect", x: b.x, y: b.y, w: b.w, h: b.h };
-  }
-  if (dev < 0.2) {
-    // 거의 정원이면 정원으로
-    if (Math.abs(b.w - b.h) < 0.12 * Math.max(b.w, b.h)) {
-      const d = (b.w + b.h) / 2;
-      return { shape: "ellipse", x: cx - d / 2, y: cy - d / 2, w: d, h: d };
-    }
-    return { shape: "ellipse", x: b.x, y: b.y, w: b.w, h: b.h };
-  }
-  if (poly.length === 4) return { shape: "rect", x: b.x, y: b.y, w: b.w, h: b.h };
-  return null;
 }
 
 /**
@@ -212,6 +273,24 @@ export function matchArrowHead(raw: XY[], line: ShapeObj): 0 | 1 | null {
   const lineLen = Math.hypot(line.w, line.h);
   if (diag < 6 || diag > lineLen * 0.7) return null;
   const poly = dp(pts, 0.18 * diag);
+  const ends0: XY[] = [
+    [line.x, line.y],
+    [line.x + line.w, line.y + line.h],
+  ];
+  // 날개 한쪽만 (짧은 직선): 선 끝에서 몸통 쪽으로 비스듬히
+  if (poly.length === 2) {
+    const len = dist(poly[0], poly[1]);
+    if (len < 0.05 * lineLen || len > 0.5 * lineLen) return null;
+    for (const k of [1, 0] as const) {
+      const Pk = ends0[k], Qk = ends0[1 - k];
+      const tol = Math.max(18, 0.12 * lineLen);
+      const [near, other] = dist(poly[0], Pk) < dist(poly[1], Pk) ? [poly[0], poly[1]] : [poly[1], poly[0]];
+      if (dist(near, Pk) > tol) continue;
+      const ang = angleAt(other, Pk, Qk);
+      if (ang > 12 && ang < 70) return k;
+    }
+    return null;
+  }
   if (poly.length !== 3) return null;
   const [a, v, c] = poly;
   const ang = angleAt(a, v, c);

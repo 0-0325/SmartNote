@@ -9,7 +9,7 @@ export const PAGE_H = 1600;
 
 export const PEN_COLORS = ["#1f2328", "#2156d1", "#d1302f", "#1d8a4e", "#8a3ffc", "#e0761a"];
 /** 연필: 흑연 회색 + 색연필 */
-export const PENCIL_COLORS = ["#3a3a3a", "#2b5fd9", "#d33a35", "#2a8f55", "#8a4fe0", "#e07a1f"];
+export const PENCIL_COLORS = ["#1f2328", "#5a5a5a", "#2b5fd9", "#d33a35", "#2a8f55", "#8a4fe0", "#e07a1f"];
 export const HL_COLORS = ["#ffe066", "#8ce99a", "#74c0fc", "#ffa8c5", "#ffc078"];
 export const NOTEBOOK_COLORS = ["#111111", "#4a4a4a", "#7a7a7a", "#2e2e2e", "#a0a0a0", "#5e5e5e", "#8c8c8c"];
 
@@ -116,7 +116,7 @@ const dirtyPages = new Set<string>();
 const deletedPages = new Set<string>();
 
 function loadSettings(): Settings {
-  const def: Settings = { apiKey: "", effort: "high", theme: "system", penOnly: true, penOnlyTouched: false, textSize: 20, convertMatchHandwriting: false, pinchRotate: true };
+  const def: Settings = { apiKey: "", effort: "high", theme: "system", penOnly: true, penOnlyTouched: false, textSize: 20, convertMatchHandwriting: false, pinchRotate: true, autoShapes: true, toolbarDock: "top", toolbarCollapsed: false };
   try {
     const saved = { ...def, ...JSON.parse(localStorage.getItem("smartnote:settings") ?? "{}") } as Settings;
     if (!saved.penOnlyTouched) saved.penOnly = true;

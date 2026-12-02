@@ -277,6 +277,16 @@ export function SettingsPanel() {
         </label>
         <label className="row-toggle">
           <span>
+            <b>펜·연필로 그린 도형 자동 인식</b>
+            <small>크게 그린 선·화살표·사각형·원·삼각형·마름모는 펜을 떼면 반듯한 도형으로 바뀝니다 (실행 취소하면 손그림으로 돌아옴). 작은 도형은 끝에서 펜을 잠깐 멈추면 바뀝니다. 선 끝에 V나 짧은 빗금을 그리면 화살표가 됩니다.</small>
+          </span>
+          <span className="switch">
+            <input type="checkbox" checked={settings.autoShapes} onChange={(e) => st().setSettings({ autoShapes: e.target.checked })} />
+            <span />
+          </span>
+        </label>
+        <label className="row-toggle">
+          <span>
             <b>두 손가락으로 화면 회전</b>
             <small>두 손가락으로 확대·축소하면서 비틀면 화면이 돌아갑니다. 0°·90°·180°·270° 근처에서는 딱 맞춰지고, 위쪽 각도 표시를 누르면 원래대로 돌아옵니다.</small>
           </span>

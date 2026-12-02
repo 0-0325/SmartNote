@@ -221,6 +221,8 @@ const viewMemory = new Map<string, View>();
 
 /** 화면 변환: 화면 = (x, y) + 회전(r) · 확대(z) · 페이지좌표 */
 type View = { x: number; y: number; z: number; r: number };
+/** 펜을 떼기만 해도 도형으로 바꾸는 최소 크기 (화면 px) — 글씨는 이보다 작음 */
+const AUTO_SHAPE_PX = 100;
 const SNAP = (6 * Math.PI) / 180; // 0·90·180·270°에 이 각도 안이면 딱 맞춤
 const ROT_START = (12 * Math.PI) / 180; // 이만큼 비틀어야 회전 시작 (확대만 할 때 흔들림 방지)
 const normAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -273,6 +275,8 @@ function PageCanvas({ page }: { page: Page }) {
   };
   const drag = useRef<Drag | null>(null);
   const pointers = useRef(new Map<number, { x: number; y: number; type: string }>());
+  /** 펜을 막 뗀 직후(또는 호버 중) 닿은 한 손가락: 손바닥일 수 있어 보류. 두 번째 손가락이 오면 확대·회전으로 */
+  const pendingTouch = useRef(new Map<number, XY>());
   const pinch = useRef<{ dist: number; ang: number; anchor: XY; z: number; r: number; rotating: boolean; offset: number } | null>(null);
   /** 현재 드래그(그리기·지우기·이동 등)를 소유한 포인터 — 다른 포인터의 이벤트는 무시 */
   const dragPointer = useRef<number | null>(null);
@@ -680,9 +684,20 @@ function PageCanvas({ page }: { page: Page }) {
     }
 
     if (isTouch && st.settings.penOnly) {
-      // 펜으로 작업 중이거나, 펜이 막 떠 있거나, 손바닥처럼 넓은 터치는 완전히 무시
+      // 펜으로 쓰는 중이거나 손바닥처럼 넓은 터치는 무시
       const penBusy = drag.current && drag.current.kind !== "pan" && drag.current.kind !== "pinch";
-      if (penBusy || penRecentlyActive() || isPalmLike(e)) return;
+      if (penBusy || isPalmLike(e)) return;
+      const pend = pendingTouch.current;
+      if (penRecentlyActive() && pend.size === 0) {
+        // 펜을 막 뗐을 때 닿은 한 손가락은 손바닥일 수 있음 → 보류 (혼자면 아무것도 안 함)
+        pend.set(e.pointerId, [e.clientX, e.clientY]);
+        return;
+      }
+      if (pend.size > 0) {
+        // 두 번째 손가락 → 보류해 둔 손가락과 함께 바로 확대·회전
+        for (const [id, [px, py]] of pend) pointers.current.set(id, { x: px, y: py, type: "touch" });
+        pend.clear();
+      }
     } else if (isTouch && drag.current && drag.current.kind !== "pan" && drag.current.kind !== "pinch" && dragPointer.current !== null) {
       // 펜 전용이 아니어도, 다른 포인터가 그리는 중이면 끼어들지 않음
       return;
@@ -883,6 +898,7 @@ function PageCanvas({ page }: { page: Page }) {
       p.x = e.clientX;
       p.y = e.clientY;
     }
+    if (pendingTouch.current.has(e.pointerId)) pendingTouch.current.set(e.pointerId, [e.clientX, e.clientY]);
     const [x, y] = toPage(e.clientX, e.clientY);
     lastPos.current = [x, y];
     if (cursorRef.current) {
@@ -1084,6 +1100,7 @@ function PageCanvas({ page }: { page: Page }) {
       }
     }
     pointers.current.delete(e.pointerId);
+    pendingTouch.current.delete(e.pointerId);
     const d = drag.current;
     // 다른 포인터(손바닥 등)가 떨어져도 진행 중인 획은 계속
     if (d && d.kind !== "pinch" && dragPointer.current !== null && e.pointerId !== dragPointer.current) return;
@@ -1146,7 +1163,7 @@ function PageCanvas({ page }: { page: Page }) {
     holdTimer.current = window.setTimeout(() => {
       holdTimer.current = null;
       const d = drag.current;
-      if (!d || d.kind !== "draw" || d.snap || d.tool !== "pen" || d.points.length < 4) return;
+      if (!d || d.kind !== "draw" || d.snap || d.tool === "highlighter" || d.points.length < 4) return;
       const r = recognize(d.points.map(([x, y]) => [x, y] as XY), 20 / view.current.z);
       if (!r) return;
       d.snap = r;
@@ -1200,7 +1217,8 @@ function PageCanvas({ page }: { page: Page }) {
       return;
     }
     const pts = d.points.map(([x, y]) => [x, y] as XY);
-    if (d.tool === "pen" && tryArrowHead(pts)) {
+    const inking = d.tool === "pen" || d.tool === "pencil";
+    if (inking && tryArrowHead(pts)) {
       liveRef.current?.setAttribute("d", "");
       return;
     }
@@ -1210,6 +1228,27 @@ function PageCanvas({ page }: { page: Page }) {
         liveRef.current?.setAttribute("d", "");
         addShape(newShape(r, d.color, d.size));
         return;
+      }
+    }
+    // 펜·연필로 크게 그린 깔끔한 도형은 떼기만 해도 도형으로 (글씨 크기 획은 그대로)
+    if (inking && !d.auto && useStore.getState().settings.autoShapes) {
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const [x, y] of pts) {
+        x0 = Math.min(x0, x);
+        y0 = Math.min(y0, y);
+        x1 = Math.max(x1, x);
+        y1 = Math.max(y1, y);
+      }
+      if (Math.max(x1 - x0, y1 - y0) * view.current.z >= AUTO_SHAPE_PX) {
+        const r = recognize(pts, 24 / view.current.z, true);
+        if (r) {
+          // 획으로 한 번 저장한 뒤 도형으로 바꿈 → 실행 취소하면 손으로 그린 획으로 돌아옴
+          const sid = commitStroke(d);
+          const shape = newShape(r, d.color, d.size);
+          useStore.getState().updateObjects(pageRef.current.id, (objs) => objs.map((o) => (o.id === sid ? shape : o)));
+          lastLine.current = isLinear(shape) ? { id: shape.id, t: Date.now() } : null;
+          return;
+        }
       }
     }
     lastLine.current = null;
