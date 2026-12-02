@@ -65,6 +65,93 @@ function polygonDistance(poly: Vec2[], px: number, py: number): number {
   return best;
 }
 
+/** 점에서 가장 가까운 다각형 변 위의 점 */
+function polygonNearest(poly: Vec2[], [px, py]: Vec2): Vec2 {
+  let best: Vec2 = poly[0], bd = Infinity;
+  for (let k = 0; k < poly.length; k++) {
+    const [ax, ay] = poly[k], [bx, by] = poly[(k + 1) % poly.length];
+    const dx = bx - ax, dy = by - ay;
+    const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy || 1)));
+    const q: Vec2 = [ax + t * dx, ay + t * dy];
+    const d = Math.hypot(px - q[0], py - q[1]);
+    if (d < bd) (bd = d), (best = q);
+  }
+  return best;
+}
+
+function polygonContains(poly: Vec2[], [px, py]: Vec2): boolean {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i], [xj, yj] = poly[j];
+    if (yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+/** from에서 toward 쪽으로 쏜 반직선이 다각형 변과 처음 만나는 점 */
+function polygonRayHit(poly: Vec2[], from: Vec2, toward: Vec2): Vec2 | null {
+  const rx = toward[0] - from[0], ry = toward[1] - from[1];
+  let best: Vec2 | null = null, bt = Infinity;
+  for (let k = 0; k < poly.length; k++) {
+    const [ax, ay] = poly[k], [bx, by] = poly[(k + 1) % poly.length];
+    const sx = bx - ax, sy = by - ay;
+    const den = rx * sy - ry * sx;
+    if (Math.abs(den) < 1e-9) continue;
+    const t = ((ax - from[0]) * sy - (ay - from[1]) * sx) / den;
+    const u = ((ax - from[0]) * ry - (ay - from[1]) * rx) / den;
+    if (t > 0 && u >= 0 && u <= 1 && t < bt) (bt = t), (best = [from[0] + t * rx, from[1] + t * ry]);
+  }
+  return best;
+}
+
+/**
+ * 변마다 직선을 맞춰 다각형을 다시 잡는다. 픽셀을 가장 가까운 변에 나누고, 주축으로 직선을 맞춘 뒤
+ * 직선에서 3px 넘게 떨어진 픽셀(도형에 붙은 연결선 가지, 글자)은 빼고 다시 맞춘다. 꼭짓점 = 이웃한 두 직선의 교점.
+ * 경계 상자의 최소·최대를 쓰면 변 밖으로 뻗은 연결선이 변을 끌어당긴다.
+ */
+function fitPolygon(guess: Vec2[], pts: Vec2[], tol: number): Vec2[] {
+  const n = guess.length;
+  type Line = { cx: number; cy: number; ux: number; uy: number };
+  const lineOf = (a: Vec2, b: Vec2): Line => {
+    const L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    return { cx: (a[0] + b[0]) / 2, cy: (a[1] + b[1]) / 2, ux: (b[0] - a[0]) / L, uy: (b[1] - a[1]) / L };
+  };
+  const dist = (l: Line, [x, y]: Vec2) => Math.abs(-(x - l.cx) * l.uy + (y - l.cy) * l.ux);
+  let lines = guess.map((a, k) => lineOf(a, guess[(k + 1) % n]));
+  let poly = guess;
+  for (const band of [tol, 3, 3]) {
+    const groups: Vec2[][] = lines.map(() => []);
+    for (const p of pts) {
+      let bk = -1, bd = Infinity;
+      for (let k = 0; k < n; k++) {
+        const d = polygonDistance([poly[k], poly[(k + 1) % n]], p[0], p[1]);
+        if (d < bd) (bd = d), (bk = k);
+      }
+      if (bk >= 0 && bd <= tol && dist(lines[bk], p) <= band) groups[bk].push(p);
+    }
+    lines = lines.map((l, k) => {
+      const g = groups[k];
+      if (g.length < 5) return l;
+      const mx = g.reduce((s, p) => s + p[0], 0) / g.length, my = g.reduce((s, p) => s + p[1], 0) / g.length;
+      let sxx = 0, syy = 0, sxy = 0;
+      for (const [x, y] of g) (sxx += (x - mx) ** 2), (syy += (y - my) ** 2), (sxy += (x - mx) * (y - my));
+      const ang = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+      return { cx: mx, cy: my, ux: Math.cos(ang), uy: Math.sin(ang) };
+    });
+    const next = lines.map((l, k): Vec2 => {
+      const m = lines[(k + n - 1) % n];
+      const den = m.ux * l.uy - m.uy * l.ux;
+      if (Math.abs(den) < 1e-6) return guess[k];
+      const t = ((l.cx - m.cx) * l.uy - (l.cy - m.cy) * l.ux) / den;
+      const v: Vec2 = [m.cx + t * m.ux, m.cy + t * m.uy];
+      // 직선이 거의 나란해 교점이 멀리 튀면 처음 짐작을 쓴다
+      return Math.hypot(v[0] - guess[k][0], v[1] - guess[k][1]) > 2 * tol + 10 ? guess[k] : v;
+    });
+    poly = next;
+  }
+  return poly;
+}
+
 export function refine(raster: Raster, det: Detection, opts: { name: string; model: string }): RefineResult {
   const { width: W, height: H } = raster;
   const ink: Ink = extractInk(raster);
@@ -115,10 +202,10 @@ export function refine(raster: Raster, det: Detection, opts: { name: string; mod
     } else {
       // 다각형 계열: 모델 상자로 만든 다각형의 실제 변 근처 잉크로 범위를 다시 잡고, 다시 만든 변 근처만 가져간다
       const guess = polygonFor(o.shapeKind, b);
-      const near = cand.filter((p) => polygonDistance(guess, ...xy(p)) <= 0.15 * Math.min(b.w, b.h));
-      const poly = near.length ? polygonFor(o.shapeKind, extent(near, W, 0)) : guess;
+      const poly = fitPolygon(guess, cand.map(xy), 0.15 * Math.min(b.w, b.h));
       polygons.set(o.id, poly);
-      for (const p of cand) if (polygonDistance(poly, ...xy(p)) <= 6) claim(i, p);
+      // 획 중심선에서 반 굵기 + 여유 안쪽만. 도형에 붙은 연결선은 뿌리 몇 px만 닿고 나머지는 남는다
+      for (const p of cand) if (polygonDistance(poly, ...xy(p)) <= 4) claim(i, p);
     }
   });
 
@@ -186,24 +273,6 @@ export function refine(raster: Raster, det: Detection, opts: { name: string; mod
         break;
       }
       case "connector": {
-        // 주축(PCA)을 따라 가장 먼 두 점 = 선의 양 끝
-        const pts = px.map(xy);
-        const n = Math.max(1, pts.length);
-        const mx = pts.reduce((a, p) => a + p[0], 0) / n, my = pts.reduce((a, p) => a + p[1], 0) / n;
-        let sxx = 0, syy = 0, sxy = 0;
-        for (const [x, y] of pts) (sxx += (x - mx) ** 2), (syy += (y - my) ** 2), (sxy += (x - mx) * (y - my));
-        const ang = 0.5 * Math.atan2(2 * sxy, sxx - syy);
-        const ux = Math.cos(ang), uy = Math.sin(ang);
-        let tmin = Infinity, tmax = -Infinity;
-        const perp: number[] = [];
-        for (const [x, y] of pts) {
-          const t = (x - mx) * ux + (y - my) * uy;
-          tmin = Math.min(tmin, t);
-          tmax = Math.max(tmax, t);
-          perp.push(-(x - mx) * uy + (y - my) * ux);
-        }
-        let a: Vec2 = [mx + ux * tmin, my + uy * tmin];
-        let b: Vec2 = [mx + ux * tmax, my + uy * tmax];
         const centerOf = (id: string | null): Vec2 | null => {
           const k = id == null ? undefined : byId.get(id);
           if (k === undefined) return null;
@@ -212,14 +281,45 @@ export function refine(raster: Raster, det: Detection, opts: { name: string; mod
           const bb = toBox(objs[k].bbox);
           return [bb.x + bb.w / 2, bb.y + bb.h / 2];
         };
+        const fc = centerOf(o.fromId), tc = centerOf(o.toId);
+        // 주축(PCA)을 따라 가장 먼 두 점 = 선의 양 끝
+        const pts = px.map(xy);
+        const perp: number[] = [];
+        let a: Vec2, b: Vec2;
+        if (pts.length >= 2) {
+          const n = pts.length;
+          const mx = pts.reduce((s0, p) => s0 + p[0], 0) / n, my = pts.reduce((s0, p) => s0 + p[1], 0) / n;
+          let sxx = 0, syy = 0, sxy = 0;
+          for (const [x, y] of pts) (sxx += (x - mx) ** 2), (syy += (y - my) ** 2), (sxy += (x - mx) * (y - my));
+          const ang = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+          const ux = Math.cos(ang), uy = Math.sin(ang);
+          let tmin = Infinity, tmax = -Infinity;
+          for (const [x, y] of pts) {
+            const t = (x - mx) * ux + (y - my) * uy;
+            tmin = Math.min(tmin, t);
+            tmax = Math.max(tmax, t);
+            perp.push(-(x - mx) * uy + (y - my) * ux);
+          }
+          a = [mx + ux * tmin, my + uy * tmin];
+          b = [mx + ux * tmax, my + uy * tmax];
+        } else {
+          // 잉크가 (거의) 없으면 잇는 두 객체의 중심에서 시작해 테두리로 붙인다. 좌표가 Infinity/NaN이 되지 않게
+          const mb = toBox(o.bbox);
+          a = fc ?? [mb.x, mb.y];
+          b = tc ?? [mb.x + mb.w, mb.y + mb.h];
+          warnings.push(`${o.id}(connector): 선 잉크가 거의 없어 잇는 두 객체의 테두리 사이로 그림`);
+        }
         // a가 from 쪽이 되도록
-        const fc = centerOf(o.fromId);
         if (fc && Math.hypot(b[0] - fc[0], b[1] - fc[1]) < Math.hypot(a[0] - fc[0], a[1] - fc[1])) [a, b] = [b, a];
         const snap = (id: string | null, p: Vec2, other: Vec2): Vec2 => {
-          const e = id ? ellipses.get(id) : undefined;
-          return e ? ellipseAnchor(e, other) : p;
+          if (!id) return p;
+          const e = ellipses.get(id);
+          if (e) return ellipseAnchor(e, other);
+          const poly = polygons.get(id);
+          if (!poly) return p;
+          // 선 끝이 도형 안(중심)에 있으면 상대 쪽으로 쏜 반직선이 변과 만나는 점, 아니면 가장 가까운 변 위의 점
+          return polygonContains(poly, p) ? polygonRayHit(poly, p, other) ?? polygonNearest(poly, p) : polygonNearest(poly, p);
         };
-        const tc = centerOf(o.toId);
         const pa = snap(o.fromId, a, tc ?? b), pb = snap(o.toId, b, fc ?? a);
         perp.sort((p, q) => p - q);
         const q = (k: number) => perp[Math.min(perp.length - 1, Math.floor(k * perp.length))] ?? 0;

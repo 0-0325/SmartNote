@@ -275,17 +275,29 @@ export function simplify(pts: Vec2[], eps = 1.2): Vec2[] {
 
 const f = (n: number) => String(Math.round(n * 10) / 10);
 
-/** 폴리라인들을 부드러운 SVG path로 (꼭짓점 사이 중점을 지나는 2차 곡선) */
-export function toPathD(lines: Vec2[][]): string {
+/**
+ * 폴리라인들을 SVG path로. 완만하게 꺾이는 곳은 중점을 지나는 2차 곡선으로 부드럽게 잇고,
+ * 크게 꺾이는 곳(모서리)은 꼭짓점을 그대로 지나는 직선으로 둔다. 곡선의 제어점으로만 쓰면 모서리가 깎인다.
+ */
+export function toPathD(lines: Vec2[][], cornerDeg = 35): string {
+  const turn = (a: Vec2, b: Vec2, c: Vec2) => {
+    const a1 = Math.atan2(b[1] - a[1], b[0] - a[0]), a2 = Math.atan2(c[1] - b[1], c[0] - b[0]);
+    let d = Math.abs(a2 - a1) * (180 / Math.PI);
+    if (d > 180) d = 360 - d;
+    return d;
+  };
   return lines
     .map((raw) => {
       const p = simplify(raw);
       if (p.length === 1) return `M${f(p[0][0])} ${f(p[0][1])}h0`;
-      if (p.length === 2) return `M${f(p[0][0])} ${f(p[0][1])}L${f(p[1][0])} ${f(p[1][1])}`;
       let d = `M${f(p[0][0])} ${f(p[0][1])}`;
       for (let i = 1; i < p.length - 1; i++) {
-        const mx = (p[i][0] + p[i + 1][0]) / 2, my = (p[i][1] + p[i + 1][1]) / 2;
-        d += `Q${f(p[i][0])} ${f(p[i][1])} ${f(mx)} ${f(my)}`;
+        if (turn(p[i - 1], p[i], p[i + 1]) >= cornerDeg) {
+          d += `L${f(p[i][0])} ${f(p[i][1])}`;
+        } else {
+          const mx = (p[i][0] + p[i + 1][0]) / 2, my = (p[i][1] + p[i + 1][1]) / 2;
+          d += `Q${f(p[i][0])} ${f(p[i][1])} ${f(mx)} ${f(my)}`;
+        }
       }
       const last = p[p.length - 1];
       return d + `L${f(last[0])} ${f(last[1])}`;
