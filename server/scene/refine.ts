@@ -144,8 +144,12 @@ export function refine(raster: Raster, det: Detection, opts: { name: string; mod
 
     switch (o.type) {
       case "text": {
-        const nLines = Math.max(1, (o.text ?? "").split("\n").length);
-        scene.push({ ...base, type: "text", text: o.text ?? "", fontSize: round(Math.max(8, (tight.h / nLines) * 0.8)), ink: inkD });
+        const textLines = (o.text ?? "").split("\n");
+        // 글자 너비(em): 한글·한자 1, 그 밖 0.55. 줄 높이와 가장 긴 줄의 너비 둘 다에 맞춘다
+        const em = (l: string) => [...l].reduce((a, ch) => a + (/[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af\u4e00-\u9fff]/.test(ch) ? 1 : 0.55), 0);
+        const widest = Math.max(1, ...textLines.map(em));
+        const fontSize = Math.max(8, Math.min((tight.h / textLines.length) * 0.8, tight.w / widest));
+        scene.push({ ...base, type: "text", text: o.text ?? "", fontSize: round(fontSize), ink: inkD });
         break;
       }
       case "shape": {
