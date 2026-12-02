@@ -32,6 +32,39 @@ const overlap = (a: Box, b: Box) =>
   Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
 const round = (n: number) => Math.round(n * 10) / 10;
 
+/** 픽셀 목록의 경계 상자. 큰 객체에서 Math.min(...xs)가 스택을 넘지 않도록 반복문으로 잰다 */
+function extent(px: number[], W: number, inclusive: 0 | 1): Box {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const p of px) {
+    const x = p % W, y = (p / W) | 0;
+    if (x < x0) x0 = x;
+    if (x > x1) x1 = x;
+    if (y < y0) y0 = y;
+    if (y > y1) y1 = y;
+  }
+  return { x: x0, y: y0, w: x1 - x0 + inclusive, h: y1 - y0 + inclusive };
+}
+
+/** 상자에 내접하는 도형의 꼭짓점 (사각형·마름모·삼각형, 그 밖은 사각형) */
+function polygonFor(kind: DetectedObject["shapeKind"], b: Box): Vec2[] {
+  const { x, y, w, h } = b;
+  if (kind === "diamond") return [[x + w / 2, y], [x + w, y + h / 2], [x + w / 2, y + h], [x, y + h / 2]];
+  if (kind === "triangle") return [[x + w / 2, y], [x + w, y + h], [x, y + h]];
+  return [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+}
+
+/** 점에서 닫힌 다각형의 변(선분)까지 가장 가까운 거리 */
+function polygonDistance(poly: Vec2[], px: number, py: number): number {
+  let best = Infinity;
+  for (let k = 0; k < poly.length; k++) {
+    const [ax, ay] = poly[k], [bx, by] = poly[(k + 1) % poly.length];
+    const dx = bx - ax, dy = by - ay;
+    const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy || 1)));
+    best = Math.min(best, Math.hypot(px - (ax + t * dx), py - (ay + t * dy)));
+  }
+  return best;
+}
+
 export function refine(raster: Raster, det: Detection, opts: { name: string; model: string }): RefineResult {
   const { width: W, height: H } = raster;
   const ink: Ink = extractInk(raster);
@@ -57,13 +90,16 @@ export function refine(raster: Raster, det: Detection, opts: { name: string; mod
     if (o.type === "sticker") for (const p of inkIn(pad(toBox(o.bbox), 4))) claim(i, p);
   });
 
-  /* 2. shape: 테두리만 */
+  /* 2. shape: 테두리만 (도형과 색이 같은 잉크만. 도형을 가로지르는 다른 색 획은 남겨 둔다) */
   const ellipses = new Map<string, Ellipse>();
-  const rects = new Map<string, Box>();
+  const polygons = new Map<string, Vec2[]>();
   objs.forEach((o, i) => {
     if (o.type !== "shape") return;
     const b = toBox(o.bbox);
-    const cand = inkIn(pad(b, Math.max(8, 0.1 * Math.max(b.w, b.h)))).filter((p) => owner[p] === -1);
+    const shapeCls = colorClass(...parseColor(o.color));
+    const cand = inkIn(pad(b, Math.max(8, 0.1 * Math.max(b.w, b.h)))).filter(
+      (p) => owner[p] === -1 && sameColor(ink.cls[p], shapeCls),
+    );
     if (o.shapeKind === "ellipse") {
       let e: Ellipse = { cx: b.x + b.w / 2, cy: b.y + b.h / 2, rx: b.w / 2, ry: b.h / 2 };
       // 처음에는 넓은 띠, 맞출수록 좁힌다
@@ -77,21 +113,12 @@ export function refine(raster: Raster, det: Detection, opts: { name: string; mod
       ellipses.set(o.id, e);
       for (const p of cand) if (ellipseDistance(e, ...xy(p)) <= 6) claim(i, p);
     } else {
-      // 사각형 계열: 상자 테두리에서 가까운 잉크의 실제 범위로 맞춘다
-      const near = cand.filter((p) => {
-        const [x, y] = xy(p);
-        return Math.min(Math.abs(x - b.x), Math.abs(x - b.x - b.w), Math.abs(y - b.y), Math.abs(y - b.y - b.h)) <= 0.15 * Math.min(b.w, b.h);
-      });
-      const xs = near.map((p) => p % W), ys = near.map((p) => (p / W) | 0);
-      const r = near.length
-        ? { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) }
-        : b;
-      rects.set(o.id, r);
-      for (const p of cand) {
-        const [x, y] = xy(p);
-        const d = Math.min(Math.abs(x - r.x), Math.abs(x - r.x - r.w), Math.abs(y - r.y), Math.abs(y - r.y - r.h));
-        if (d <= 6) claim(i, p);
-      }
+      // 다각형 계열: 모델 상자로 만든 다각형의 실제 변 근처 잉크로 범위를 다시 잡고, 다시 만든 변 근처만 가져간다
+      const guess = polygonFor(o.shapeKind, b);
+      const near = cand.filter((p) => polygonDistance(guess, ...xy(p)) <= 0.15 * Math.min(b.w, b.h));
+      const poly = near.length ? polygonFor(o.shapeKind, extent(near, W, 0)) : guess;
+      polygons.set(o.id, poly);
+      for (const p of cand) if (polygonDistance(poly, ...xy(p)) <= 6) claim(i, p);
     }
   });
 
@@ -122,10 +149,7 @@ export function refine(raster: Raster, det: Detection, opts: { name: string; mod
   objs.forEach((o: DetectedObject, i) => {
     const px = owned[i];
     if (!px.length) warnings.push(`${o.id}(${o.type}): 잉크를 찾지 못해 모델의 상자를 그대로 씀`);
-    const xs = px.map((p) => p % W), ys = px.map((p) => (p / W) | 0);
-    const tight: Box = px.length
-      ? { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs) + 1, h: Math.max(...ys) - Math.min(...ys) + 1 }
-      : toBox(o.bbox);
+    const tight: Box = px.length ? extent(px, W, 1) : toBox(o.bbox);
     let r = 0, g = 0, bl = 0;
     for (const p of px) (r += raster.rgba[p * 4]), (g += raster.rgba[p * 4 + 1]), (bl += raster.rgba[p * 4 + 2]);
     // 안티앨리어싱으로 옅어진 가장자리 대신 진한 픽셀의 평균을 대표 색으로
@@ -154,17 +178,9 @@ export function refine(raster: Raster, det: Detection, opts: { name: string; mod
       }
       case "shape": {
         const e = ellipses.get(o.id);
-        const rb = rects.get(o.id);
         const geometry = e
           ? { cx: round(e.cx), cy: round(e.cy), rx: round(e.rx), ry: round(e.ry) }
-          : {
-              points: (o.shapeKind === "diamond"
-                ? [[rb!.x + rb!.w / 2, rb!.y], [rb!.x + rb!.w, rb!.y + rb!.h / 2], [rb!.x + rb!.w / 2, rb!.y + rb!.h], [rb!.x, rb!.y + rb!.h / 2]]
-                : o.shapeKind === "triangle"
-                  ? [[rb!.x + rb!.w / 2, rb!.y], [rb!.x + rb!.w, rb!.y + rb!.h], [rb!.x, rb!.y + rb!.h]]
-                  : [[rb!.x, rb!.y], [rb!.x + rb!.w, rb!.y], [rb!.x + rb!.w, rb!.y + rb!.h], [rb!.x, rb!.y + rb!.h]]
-              ).map(([x, y]) => [round(x), round(y)] as Vec2),
-            };
+          : { points: (polygons.get(o.id) ?? polygonFor(o.shapeKind, tight)).map(([x, y]) => [round(x), round(y)] as Vec2) };
         const bbox = e ? { x: round(e.cx - e.rx), y: round(e.cy - e.ry), w: round(2 * e.rx), h: round(2 * e.ry) } : tight;
         scene.push({ ...base, bbox, type: "shape", kind: o.shapeKind ?? "other", geometry, children: o.children ?? [], ink: inkD });
         break;
