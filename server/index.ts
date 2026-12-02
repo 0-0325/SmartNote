@@ -6,6 +6,9 @@ import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import Anthropic, { toFile } from "@anthropic-ai/sdk";
 import { SYSTEM_PROMPT, TRANSCRIBE_PROMPT, buildUserText } from "../shared/prompts.js";
+import { decodePng } from "./scene/raster.js";
+import { detectObjects } from "./scene/detect.js";
+import { refine } from "./scene/refine.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -181,6 +184,22 @@ app.post("/api/transcribe", async (req: Request, res: Response) => {
     res.json({ text: text === "[EMPTY]" ? "" : text });
   } catch (err) {
     console.error("[transcribe] failed", err);
+    res.status(500).json({ error: errorMessage(err) });
+  }
+});
+
+/* ---------------- 메모 이미지 → 객체 씬 그래프 ---------------- */
+
+app.post("/api/scene", async (req: Request, res: Response) => {
+  const { image, name } = (req.body ?? {}) as { image?: string; name?: string };
+  if (!image) return void res.status(400).json({ error: "이미지가 없습니다." });
+  try {
+    const raster = decodePng(Buffer.from(image, "base64"));
+    const detection = await detectObjects(clientFor(req), raster, name);
+    const { doc, warnings } = refine(raster, detection, { name: name ?? "memo.png", model: MODEL });
+    res.json({ scene: doc, warnings });
+  } catch (err) {
+    console.error("[scene] failed", err);
     res.status(500).json({ error: errorMessage(err) });
   }
 });

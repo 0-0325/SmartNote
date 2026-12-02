@@ -132,6 +132,7 @@ npm run build:android    # → android/app/build/outputs/apk/debug/app-debug.apk
 | `src/components/AnswerCard.tsx` | AI 답안 카드 (마크다운 + KaTeX, 채점 배지) |
 | `src/render.ts` | 영역 래스터화(AI 입력), 썸네일, PNG/PDF 내보내기 |
 | `src/store.ts` | zustand 상태, 실행 취소 기록, 자동 저장 |
+| `shared/scene*.ts`, `server/scene/` | 손글씨 메모 이미지 → 객체 씬 그래프(text·shape·connector·path·sticker), `/api/scene`, `npm run scene`. 자세히: [docs/scene-graph.md](docs/scene-graph.md) |
 
 - 모델: `claude-opus-5-5`. 정확도(effort)는 설정에서 빠름 / 균형 / 정확 / 최고 정확도 중에서 고릅니다.
 - 거절 응답에 대비해 서버 측 fallback이 켜져 있습니다.
