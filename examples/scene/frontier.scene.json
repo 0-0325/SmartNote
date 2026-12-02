@@ -217,6 +217,6 @@
   "generator": {
     "model": "recorded: Claude(대화 세션)가 이미지를 보고 같은 스키마로 직접 작성. API 호출 결과 아님",
     "pipeline": "smartnote-scene/1 (vision detect → pixel refine)",
-    "createdAt": "2026-12-02T22:50:11.149Z"
+    "createdAt": "2026-12-02T23:25:05.139Z"
   }
 }

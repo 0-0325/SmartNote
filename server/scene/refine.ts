@@ -152,6 +152,17 @@ function fitPolygon(guess: Vec2[], pts: Vec2[], tol: number): Vec2[] {
   return poly;
 }
 
+/**
+ * 도형 테두리의 소유 띠(px). 맞춘 중심선에서 15px 안쪽 잉크까지 거리의 90번째 값 + 1.5px.
+ * 테두리 픽셀이 대부분이라 붙은 연결선·글자 몇 조각은 이 값을 거의 움직이지 못한다. 굵은 펜이면 띠도 넓어진다.
+ */
+function strokeBand(dists: number[], min: number): number {
+  const d = dists.filter((v) => v <= 15).sort((a, b) => a - b);
+  if (d.length < 10) return min;
+  const band = Math.max(min, Math.min(14, 2 * d[Math.floor(d.length * 0.5)] + 1.5));
+  return band;
+}
+
 export function refine(raster: Raster, det: Detection, opts: { name: string; model: string }): RefineResult {
   const { width: W, height: H } = raster;
   const ink: Ink = extractInk(raster);
@@ -198,14 +209,16 @@ export function refine(raster: Raster, det: Detection, opts: { name: string; mod
         e = next;
       }
       ellipses.set(o.id, e);
-      for (const p of cand) if (ellipseDistance(e, ...xy(p)) <= 6) claim(i, p);
+      const band = strokeBand(cand.map((p) => ellipseDistance(e, ...xy(p))), 6);
+      for (const p of cand) if (ellipseDistance(e, ...xy(p)) <= band) claim(i, p);
     } else {
       // 다각형 계열: 모델 상자로 만든 다각형의 실제 변 근처 잉크로 범위를 다시 잡고, 다시 만든 변 근처만 가져간다
       const guess = polygonFor(o.shapeKind, b);
       const poly = fitPolygon(guess, cand.map(xy), 0.15 * Math.min(b.w, b.h));
       polygons.set(o.id, poly);
-      // 획 중심선에서 반 굵기 + 여유 안쪽만. 도형에 붙은 연결선은 뿌리 몇 px만 닿고 나머지는 남는다
-      for (const p of cand) if (polygonDistance(poly, ...xy(p)) <= 4) claim(i, p);
+      // 획 중심선에서 (이 도형의 반 굵기 + 여유) 안쪽만. 도형에 붙은 연결선은 뿌리 몇 px만 닿고 나머지는 남는다
+      const band = strokeBand(cand.map((p) => polygonDistance(poly, ...xy(p))), 4);
+      for (const p of cand) if (polygonDistance(poly, ...xy(p)) <= band) claim(i, p);
     }
   });
 
@@ -292,7 +305,17 @@ export function refine(raster: Raster, det: Detection, opts: { name: string; mod
           let sxx = 0, syy = 0, sxy = 0;
           for (const [x, y] of pts) (sxx += (x - mx) ** 2), (syy += (y - my) ** 2), (sxy += (x - mx) * (y - my));
           const ang = 0.5 * Math.atan2(2 * sxy, sxx - syy);
-          const ux = Math.cos(ang), uy = Math.sin(ang);
+          let ux = Math.cos(ang), uy = Math.sin(ang);
+          // 연결선은 두 객체 사이를 잇는다. 남은 조각이 뭉툭하거나(길이 대 폭 < 2, 굵은 펜으로 짧게 그은 선)
+          // 주축이 두 객체 중심을 잇는 방향과 45° 넘게 어긋나면 주축을 믿지 않고 중심을 잇는 방향을 쓴다
+          if (fc && tc) {
+            const tr = sxx + syy, det = sxx * syy - sxy * sxy;
+            const disc = Math.sqrt(Math.max(0, (tr * tr) / 4 - det));
+            const l1 = tr / 2 + disc, l2 = tr / 2 - disc;
+            const L = Math.hypot(tc[0] - fc[0], tc[1] - fc[1]) || 1;
+            const cx = (tc[0] - fc[0]) / L, cy = (tc[1] - fc[1]) / L;
+            if (l1 < 4 * Math.max(l2, 1e-9) || Math.abs(ux * cx + uy * cy) < Math.SQRT1_2) (ux = cx), (uy = cy);
+          }
           let tmin = Infinity, tmax = -Infinity;
           for (const [x, y] of pts) {
             const t = (x - mx) * ux + (y - my) * uy;

@@ -36,6 +36,8 @@ function renderObject(o: SceneObject, mode: "clean" | "ink"): string {
       return `<polygon ${tag} points="${g.points.map(([x, y]) => `${n(x)},${n(y)}`).join(" ")}" ${stroke}/>`;
     }
     case "connector": {
+      // ink 모드: 저장한 원래 획 그대로 (손으로 그은 간격·흔들림·화살표 모양 보존)
+      if (mode === "ink" && o.ink) return `<path ${tag} d="${o.ink}" ${stroke}/>`;
       const [a, b] = [o.from.point, o.to.point];
       let body: string;
       if (o.style === "double") {
