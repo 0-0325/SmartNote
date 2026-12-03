@@ -37,6 +37,8 @@ interface SceneBase {
   confidence: number;
   /** 모델이 붙인 짧은 설명. 검색·접근성용 */
   note?: string;
+  /** 일치도 0~1: 다시 그린 모양이 원본 잉크와 얼마나 맞나 (server/scene/fidelity.ts). 글자는 재지 않는다 */
+  fidelity?: number;
 }
 
 export interface SceneText extends SceneBase {
@@ -99,9 +101,15 @@ export interface ScenePath extends SceneBase {
 
 export interface SceneSticker extends SceneBase {
   type: "sticker";
-  /** 잘라낸 그림 (data:image/png;base64,…) */
+  /** 잘라낸 그림 (data:image/png;base64,…). 일치도 때문에 바뀐 것은 배경을 지운 누끼 PNG */
   image: string;
   caption: string;
+  /** 왜 그림으로 남겼나: 모델이 그림이라고 함 / 기본 누끼(도형·그림은 모두) / 일치도가 기준보다 낮음 */
+  reason?: "model" | "cutout" | "low_fidelity";
+  /** 이 그림 영역에 담긴 객체 요약 (검색용) */
+  absorbed?: { id: string; type: SceneObjectType; text?: string; note?: string }[];
+  /** 담긴 원래 객체. 매직펜이 이것으로 도형을 되살린다 (shared/sceneEdit.ts) */
+  vector?: SceneObject[];
 }
 
 export type SceneObject = SceneText | SceneShape | SceneConnector | ScenePath | SceneSticker;

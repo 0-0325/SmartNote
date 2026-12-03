@@ -10,6 +10,7 @@ import type {
   Box, Detection, DetectedObject, SceneDoc, SceneObject, SceneRelation, Vec2,
 } from "../../shared/scene.js";
 import { SCENE_VERSION } from "../../shared/scene.js";
+import { type CutoutPolicy, DEFAULT_FIDELITY_THRESHOLD, stickerFallback } from "./fidelity.js";
 import {
   type Ellipse, type Ink, type Raster, colorClass, components, ellipseAnchor, ellipseDistance, encodePng,
   extractInk, fitEllipse, hexOf, parseColor, sameColor, skeletonize, toPathD, tracePolylines,
@@ -163,7 +164,18 @@ function strokeBand(dists: number[], min: number): number {
   return band;
 }
 
-export function refine(raster: Raster, det: Detection, opts: { name: string; model: string }): RefineResult {
+export function refine(
+  raster: Raster,
+  det: Detection,
+  opts: {
+    name: string;
+    model: string;
+    /** 누끼 정책 (기본 all: 도형·그림은 모두 누끼, 화살표·연결선만 객체) */
+    cutout?: CutoutPolicy;
+    /** cutout이 fidelity일 때 기준 */
+    fidelityThreshold?: number;
+  },
+): RefineResult {
   const { width: W, height: H } = raster;
   const ink: Ink = extractInk(raster);
   const owner = new Int32Array(W * H).fill(-1);
@@ -369,7 +381,7 @@ export function refine(raster: Raster, det: Detection, opts: { name: string; mod
         scene.push({
           ...base, bbox: crop, type: "sticker",
           image: "data:image/png;base64," + encodePng(raster, crop).toString("base64"),
-          caption: o.caption ?? "",
+          caption: o.caption ?? "", reason: "model",
         });
         break;
       }
@@ -402,13 +414,24 @@ export function refine(raster: Raster, det: Detection, opts: { name: string; mod
       if (c?.type === "connector" && t?.type === "text") c.label = t.id;
     }
 
+  /* 5. 누끼: 도형·그림은 원본을 잘라 배경을 지운 그림으로 (화살표·연결선은 객체로). 객체마다 일치도도 적는다 */
+  const policy = opts.cutout ?? "all";
+  const threshold = opts.fidelityThreshold ?? DEFAULT_FIDELITY_THRESHOLD;
+  const fb = stickerFallback(raster, ink, scene, relations, { policy, threshold });
+  const objects = fb.objects, finalRelations = fb.relations;
+  if (policy === "fidelity") {
+    const by = new Map<string, string[]>();
+    for (const [from, to] of Object.entries(fb.replaced)) by.set(to, [...(by.get(to) ?? []), from]);
+    for (const [to, from] of by) warnings.push(`일치도 ${Math.round(threshold * 100)}% 미만: ${from.join(", ")} → 그림 ${to}`);
+  }
+
   return {
     doc: {
       version: SCENE_VERSION,
       source: { name: opts.name, width: W, height: H },
       caption: det.caption,
-      objects: scene,
-      relations,
+      objects,
+      relations: finalRelations,
       generator: { model: opts.model, pipeline: "smartnote-scene/1 (vision detect → pixel refine)", createdAt: new Date().toISOString() },
     },
     warnings,
