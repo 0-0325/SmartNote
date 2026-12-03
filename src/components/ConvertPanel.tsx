@@ -17,6 +17,9 @@ export function ConvertPanel({ pageId, pageWidth, pageHeight }: { pageId: string
   useEffect(() => {
     if (c?.status === "ready") {
       setText(c.text);
+      // 터치·펜 기기(안드로이드 태블릿 등)에서는 결과 칸에 바로 커서를 넣지 않는다:
+      // 화면 키보드가 올라와 결과를 가리고, 글자가 커서로 선택된 것처럼 보인다. 고칠 때만 눌러서 입력.
+      if (window.matchMedia?.("(pointer: coarse)").matches) return;
       requestAnimationFrame(() => {
         const el = ref.current;
         if (!el) return;

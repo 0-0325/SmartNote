@@ -615,6 +615,26 @@ label.icon-btn {
   cursor: pointer;
 }
 
+/* ---------------- 터치·펜: 앱 화면 글자 선택 막기 ----------------
+   안드로이드(갤럭시 탭)에서 S펜·손가락으로 '텍스트 변환' 같은 도구 버튼을 누르거나
+   그 위를 지나 필기하면 버튼 글자가 커서(선택 손잡이)로 선택되고 획이 끊기던 문제.
+   입력 칸과 일부러 고를 수 있게 한 곳(답 본문 등, 아래 규칙보다 구체적인 user-select: text)은 그대로 둔다. */
+html,
+body {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none; /* 길게 누를 때 뜨는 메뉴·돋보기 막기 */
+  -webkit-tap-highlight-color: transparent;
+}
+input,
+textarea,
+select,
+[contenteditable="true"] {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+
 /* ---------------- 캔버스 ---------------- */
 .canvas-wrap {
   position: absolute;
