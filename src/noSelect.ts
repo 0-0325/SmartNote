@@ -10,8 +10,14 @@ function editable(node: EventTarget | Node | null): boolean {
   if (el && el.nodeType !== 1) el = el.parentNode;
   if (!(el instanceof Element)) return false;
   if (el.closest("input, textarea, select, [contenteditable='true']")) return true;
-  // 일부러 고를 수 있게 한 곳 (답 본문 등)
-  return getComputedStyle(el).userSelect === "text";
+  // 일부러 고를 수 있게 한 곳 (답 본문 등). 안쪽 요소는 계산값이 auto이므로 조상을 따라 올라가
+  // 처음 만나는 text·all이면 고를 수 있고, none이면 고를 수 없다
+  for (let cur: Element | null = el; cur; cur = cur.parentElement) {
+    const us = getComputedStyle(cur).userSelect || (getComputedStyle(cur) as unknown as Record<string, string>).webkitUserSelect;
+    if (us === "text" || us === "all" || us === "contain") return true;
+    if (us === "none") return false;
+  }
+  return false;
 }
 
 export function installNoSelect() {
