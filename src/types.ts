@@ -121,7 +121,12 @@ export interface Settings {
   textSize: number;
   /** true면 손글씨 변환 시 손글씨 크기를 따라감 */
   convertMatchHandwriting: boolean;
+  /** 도구 모음 자리: 모서리(펼친 툴바) 또는 꼭짓점(한 도구만 보이는 원). 없으면 위 */
+  toolbarDock?: Dock;
 }
+
+/** 도구 모음 자리: 위·아래·왼쪽·오른쪽 모서리 또는 네 꼭짓점(tl·tr·bl·br) */
+export type Dock = "top" | "bottom" | "left" | "right" | "tl" | "tr" | "bl" | "br";
 
 /** 손글씨 → 텍스트 변환 미리보기 */
 export interface Conversion {
