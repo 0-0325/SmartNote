@@ -2314,3 +2314,23 @@ kbd {
     display: none;
   }
 }
+
+/* 꼭짓점에서 펼친 목록: 세로 도구 목록 옆에 지금 도구의 옵션 (오른쪽 꼭짓점은 옵션이 안쪽=왼쪽) */
+.corner-panel {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  pointer-events: none;
+  animation: pop 0.14s ease-out;
+}
+.toolbar.dock-tr .corner-panel,
+.toolbar.dock-br .corner-panel {
+  flex-direction: row-reverse;
+}
+.toolbar.dock-bl .corner-panel,
+.toolbar.dock-br .corner-panel {
+  align-items: flex-end;
+}
+.corner-panel .tool-options {
+  max-height: calc(100vh - 200px);
+}
