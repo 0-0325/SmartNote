@@ -123,7 +123,7 @@ export function Toolbar() {
     window.addEventListener("pointercancel", up, true);
   };
 
-  // 꼭짓점 원을 눌러 펼친 도구 목록: 바깥을 누르거나 도구를 고르면 닫힘
+  // 꼭짓점 원을 눌러 펼친 도구 목록·옵션: 바깥을 누르면 닫힘
   useEffect(() => {
     if (!cornerOpen) return;
     const close = (e: PointerEvent) => {
@@ -134,10 +134,9 @@ export function Toolbar() {
   }, [cornerOpen]);
   useEffect(() => setCornerOpen(false), [dock]);
 
-  const pick = (t: Tool) => {
-    setTool(t);
-    if (corner) setCornerOpen(false);
-  };
+  // 꼭짓점에서 펼친 목록은 도구를 골라도 닫지 않는다: 옆에 그 도구의 옵션(색·굵기·표 크기 등)이 보여야 하므로.
+  // 바깥(캔버스)을 누르거나 원을 다시 누르면 닫힌다
+  const pick = (t: Tool) => setTool(t);
   const currentIcon = TOOLS.find((t) => t.id === tool)?.icon ?? EXTRA_ICONS[tool] ?? <PenLine size={19} />;
   const shownDock: Dock = drag ? drag.snap : dock;
   const vertical = dock === "left" || dock === "right" || (corner && cornerOpen);
@@ -202,7 +201,12 @@ export function Toolbar() {
           <button className={`tool-orb ${cornerOpen ? "open" : ""}`} onClick={() => setCornerOpen((v) => !v)} data-tip="도구 고르기 · 길게 눌러 옮기기" aria-expanded={cornerOpen}>
             {currentIcon}
           </button>
-          {cornerOpen && tools}
+          {cornerOpen && (
+            <div className="corner-panel">
+              {tools}
+              <ToolOptions />
+            </div>
+          )}
         </>
       ) : (
         <>
