@@ -1,7 +1,8 @@
 import type { Material, Settings } from "./types";
 import { SYSTEM_PROMPT, TRANSCRIBE_PROMPT, buildUserText } from "../shared/prompts";
 import { MAGIC_PROMPT, parseMagicEdit, type MagicEdit } from "../shared/magicPrompts";
-import type { SceneDoc } from "../shared/scene";
+import type { Detection, SceneDoc } from "../shared/scene";
+import { SCENE_PROMPT, buildSceneUserText } from "../shared/scenePrompts";
 import { getSample, isArtifact, isNative, localMaterials, sampleErrorMessage } from "./runtime";
 import { dataUrlToBlob, extractPdfText, packMaterials, readAsDataUrl } from "./materials";
 
@@ -266,16 +267,52 @@ export async function magicEdit(args: { image: string; instruction: string | nul
   return data as MagicEdit;
 }
 
-/** 메모 사진(PNG base64) → 씬 그래프 (도형·그림은 누끼). 서버 모드에서만 */
-export async function importScene(image: string, name: string, settings: Settings, signal?: AbortSignal): Promise<SceneDoc> {
-  if (isNative || isArtifact) throw new Error("메모 사진 가져오기는 서버 모드(`npm run dev`)에서 쓸 수 있습니다.");
+/** 메모 사진 → 씬 그래프 (도형·그림은 누끼). 서버 모드는 /api/scene, 아티팩트·앱 모드는 브라우저에서 */
+export async function importScene(
+  png: { base64: string; width: number; height: number; data: ArrayLike<number> },
+  name: string,
+  settings: Settings,
+  signal?: AbortSignal,
+): Promise<SceneDoc> {
+  if (isNative || isArtifact) {
+    const { sceneFromPixels } = await import("./sceneImport");
+    if (isNative) {
+      const { detectDirect } = await import("./directApi");
+      return sceneFromPixels(png, name, (img, w, h, n) => detectDirect(img, w, h, n, settings, signal), "claude-opus-5-5");
+    }
+    return sceneFromPixels(png, name, (img, w, h, n) => detectViaSample(img, w, h, n, signal), "claude (artifact)");
+  }
   let r: Response;
   try {
-    r = await fetch("/api/scene", { method: "POST", headers: headers(settings), body: JSON.stringify({ image, name }), signal });
+    r = await fetch("/api/scene", { method: "POST", headers: headers(settings), body: JSON.stringify({ image: png.base64, name }), signal });
   } catch {
     throw new Error("서버에 연결할 수 없습니다. `npm run dev`로 서버가 실행 중인지 확인하세요.");
   }
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(data.error ?? `가져오기 실패 (${r.status})`);
   return data.scene as SceneDoc;
+}
+
+/** 아티팩트: 보는 사람의 Claude 계정으로 객체·관계 찾기 */
+async function detectViaSample(gridPng: string, width: number, height: number, name: string, signal?: AbortSignal): Promise<Detection> {
+  const sample = await getSample();
+  if (!sample) throw new Error("이 화면에서는 메모 사진 가져오기를 사용할 수 없습니다.");
+  const { repairDetection } = await import("./sceneImport");
+  let text: string;
+  try {
+    ({ text } = await sample(
+      `${SCENE_PROMPT}\n\n# 요청\n${buildSceneUserText(width, height, name)}\n\n결과는 JSON 객체 하나만 출력하세요. 키: caption, objects, relations.\nobjects의 각 항목 키: id, type, bbox, color, confidence, note, text, shapeKind, children, fromId, toId, lineStyle, pathRole, arrowhead, pointsTo, caption (해당 없으면 null).\nrelations의 각 항목 키: kind, from, to, note.`,
+      { images: [dataUrlToBlob("data:image/png;base64," + gridPng)], modelTier: "complex", signal, cache: false },
+    ));
+  } catch (e) {
+    throw new Error(sampleErrorMessage(e));
+  }
+  const s = text.indexOf("{"), e = text.lastIndexOf("}");
+  if (s < 0 || e < s) throw new Error("메모 분석 결과를 읽지 못했습니다. 다시 시도하세요.");
+  try {
+    return repairDetection(JSON.parse(text.slice(s, e + 1)));
+  } catch (err) {
+    if (err instanceof SyntaxError) throw new Error("메모 분석 결과를 읽지 못했습니다. 다시 시도하세요.");
+    throw err;
+  }
 }

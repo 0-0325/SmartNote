@@ -1,3 +1,4 @@
+import { loadSeedNotes } from "./seed";
 import { useEffect } from "react";
 import { useStore } from "./store";
 import { Sidebar } from "./components/Sidebar";
@@ -22,7 +23,7 @@ export default function App() {
   const theme = useStore((s) => s.settings.theme);
 
   useEffect(() => {
-    useStore.getState().init();
+    void useStore.getState().init().then(loadSeedNotes);
   }, []);
 
   // 테마

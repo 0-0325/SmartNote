@@ -2,8 +2,8 @@
  * 결정적 이미지 처리: 잉크 추출, 연결 요소, 세선화(skeleton), 획 추적, 타원 맞추기.
  * 모델이 "무엇"을 말하면, 여기서 원본 픽셀로 "어디·어떤 모양"을 정밀하게 잰다.
  */
-import { PNG } from "pngjs";
-import type { Box, Vec2 } from "../../shared/scene.js";
+import { pngBase64 } from "./png.js";
+import type { Box, Vec2 } from "../scene.js";
 
 export interface Raster {
   width: number;
@@ -12,9 +12,16 @@ export interface Raster {
   rgba: Uint8Array;
 }
 
-export function decodePng(buf: Buffer): Raster {
-  const png = PNG.sync.read(buf);
-  const { width, height, data } = png;
+/** 래스터(또는 그 일부)를 PNG base64로 */
+export function encodePng(r: Raster, box?: Box): string {
+  const b = box ?? { x: 0, y: 0, w: r.width, h: r.height };
+  const out = new Uint8Array(b.w * b.h * 4);
+  for (let y = 0; y < b.h; y++) out.set(r.rgba.subarray(((b.y + y) * r.width + b.x) * 4, ((b.y + y) * r.width + b.x + b.w) * 4), y * b.w * 4);
+  return pngBase64(out, b.w, b.h);
+}
+
+/** RGBA(알파 있음) → 흰 배경 위에 합성한 래스터 */
+export function rasterFromRgba(width: number, height: number, data: ArrayLike<number>): Raster {
   const rgba = new Uint8Array(width * height * 4);
   for (let i = 0; i < width * height; i++) {
     const a = data[i * 4 + 3] / 255;
@@ -22,18 +29,6 @@ export function decodePng(buf: Buffer): Raster {
     rgba[i * 4 + 3] = 255;
   }
   return { width, height, rgba };
-}
-
-export function encodePng(r: Raster, box?: Box): Buffer {
-  const b = box ?? { x: 0, y: 0, w: r.width, h: r.height };
-  const png = new PNG({ width: b.w, height: b.h });
-  for (let y = 0; y < b.h; y++)
-    for (let x = 0; x < b.w; x++) {
-      const s = ((b.y + y) * r.width + (b.x + x)) * 4;
-      const d = (y * b.w + x) * 4;
-      for (let c = 0; c < 4; c++) png.data[d + c] = r.rgba[s + c];
-    }
-  return PNG.sync.write(png);
 }
 
 /** 모델이 위치를 잡기 쉽게 100px 격자를 옅게 그린 사본 */

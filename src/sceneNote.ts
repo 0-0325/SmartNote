@@ -4,7 +4,9 @@
  * - Magic Pen 결과(MagicAdd) → 노트 객체
  * 도형은 노트에 '도형' 객체가 없으므로 깔끔한 펜 획(꼭짓점을 따라 고르게 찍은 점)으로 그린다.
  */
-import type { SceneObject, Vec2 } from "../shared/scene";
+import type { SceneObject, SceneShape, Vec2 } from "../shared/scene";
+
+type SceneShapeGeometry = SceneShape["geometry"];
 import type { MagicAdd } from "../shared/magicPrompts";
 import { pathPolylines } from "../shared/scenePath";
 import type { ImageObj, NoteObj, Point, StrokeObj, TableObj, TextObj } from "./types";
@@ -75,8 +77,12 @@ export function sceneToNote(o: SceneObject): NoteObj[] {
       return [t];
     }
     case "shape": {
-      if ("cx" in o.geometry) return [strokeOf(ellipsePts(o.geometry.cx, o.geometry.cy, o.geometry.rx, o.geometry.ry), o.color, sw, true)];
-      return [strokeOf(o.geometry.points, o.color, sw, true)];
+      // 캔버스 앱에서 온 씬은 타원 말고는 geometry 없이 bbox만 있다 (kind: rect·rounded·diamond…)
+      const g = o.geometry as SceneShapeGeometry | undefined;
+      if (g && "cx" in g) return [strokeOf(ellipsePts(g.cx, g.cy, g.rx, g.ry), o.color, sw, true)];
+      if (g && "points" in g && g.points?.length > 2) return [strokeOf(g.points, o.color, sw, true)];
+      const { pts } = shapeKindPts(o.kind, o.bbox.x, o.bbox.y, o.bbox.w, o.bbox.h);
+      return [strokeOf(pts, o.color, sw, true)];
     }
     case "connector": {
       const a = o.from.point, b = o.to.point;
@@ -110,9 +116,9 @@ export function placeScene(o: SceneObject, s: number, dx: number, dy: number): S
   c.bbox = { x: c.bbox.x * s + dx, y: c.bbox.y * s + dy, w: c.bbox.w * s, h: c.bbox.h * s };
   c.strokeWidth = (c.strokeWidth || 3) * s;
   const pathD = (d: string) => pathPolylines(d).map((l) => "M" + l.map(P).map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join(" L")).join(" ");
-  if (c.type === "text") c.fontSize = c.fontSize * s;
+  if (c.type === "text") c.fontSize = (c.fontSize || 18) * s;
   if ("ink" in c && c.ink) c.ink = pathD(c.ink);
-  if (c.type === "shape") c.geometry = "cx" in c.geometry ? { cx: c.geometry.cx * s + dx, cy: c.geometry.cy * s + dy, rx: c.geometry.rx * s, ry: c.geometry.ry * s } : { points: c.geometry.points.map(P) };
+  if (c.type === "shape" && c.geometry) c.geometry = "cx" in c.geometry ? { cx: c.geometry.cx * s + dx, cy: c.geometry.cy * s + dy, rx: c.geometry.rx * s, ry: c.geometry.ry * s } : { points: c.geometry.points.map(P) };
   if (c.type === "connector") {
     c.from.point = P(c.from.point);
     c.to.point = P(c.to.point);

@@ -14,8 +14,8 @@ import path from "node:path";
 import Anthropic from "@anthropic-ai/sdk";
 import { checkDetection, type Detection } from "../../shared/scene.js";
 import { sceneToSvg } from "../../shared/sceneSvg.js";
-import { decodePng } from "./raster.js";
-import { refine } from "./refine.js";
+import { decodePng } from "./png.js";
+import { refine } from "../../shared/raster/refine.js";
 import { SCENE_MODEL, detectObjects } from "./detect.js";
 
 function arg(name: string): string | undefined {

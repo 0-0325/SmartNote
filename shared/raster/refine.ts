@@ -8,8 +8,8 @@
  */
 import type {
   Box, Detection, DetectedObject, SceneDoc, SceneObject, SceneRelation, Vec2,
-} from "../../shared/scene.js";
-import { SCENE_VERSION } from "../../shared/scene.js";
+} from "../scene.js";
+import { SCENE_VERSION } from "../scene.js";
 import { type CutoutPolicy, DEFAULT_FIDELITY_THRESHOLD, stickerFallback } from "./fidelity.js";
 import {
   type Ellipse, type Ink, type Raster, colorClass, components, ellipseAnchor, ellipseDistance, encodePng,
@@ -380,7 +380,7 @@ export function refine(
         const crop = clampBox(pad(tight, 6), W, H);
         scene.push({
           ...base, bbox: crop, type: "sticker",
-          image: "data:image/png;base64," + encodePng(raster, crop).toString("base64"),
+          image: "data:image/png;base64," + encodePng(raster, crop),
           caption: o.caption ?? "", reason: "model",
         });
         break;

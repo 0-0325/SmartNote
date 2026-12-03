@@ -6,6 +6,8 @@ import type Anthropic from "@anthropic-ai/sdk";
 import type { Material, Settings } from "./types";
 import { SYSTEM_PROMPT, TRANSCRIBE_PROMPT, buildUserText } from "../shared/prompts";
 import { MAGIC_JSON_SCHEMA, MAGIC_PROMPT, parseMagicEdit, type MagicEdit } from "../shared/magicPrompts";
+import { SCENE_PROMPT, buildSceneUserText } from "../shared/scenePrompts";
+import { DETECTION_JSON_SCHEMA, type Detection } from "../shared/scene";
 import { packMaterials } from "./materials";
 import type { SolveHandlers } from "./api";
 
@@ -154,4 +156,40 @@ export async function magicDirect(args: { image: string; instruction: string | n
   } catch (err) {
     throw new Error(errorMessage(SDK, err));
   }
+}
+
+/** 메모 사진(격자 그린 PNG) → 객체·관계 */
+export async function detectDirect(gridPng: string, width: number, height: number, name: string, settings: Settings, signal?: AbortSignal): Promise<Detection> {
+  let SDK: typeof Anthropic | null = null;
+  let text: string;
+  try {
+    const made = await makeClient(settings);
+    SDK = made.SDK;
+    const msg = await made.client.beta.messages.create(
+      {
+        model: MODEL,
+        max_tokens: 16000,
+        system: SCENE_PROMPT,
+        output_config: { effort: "high", format: { type: "json_schema", schema: DETECTION_JSON_SCHEMA as unknown as Record<string, unknown> } },
+        betas: ["server-side-fallback-2026-07-01"],
+        fallbacks: "default",
+        messages: [
+          {
+            role: "user",
+            content: [
+              { type: "image", source: { type: "base64", media_type: "image/png", data: gridPng } },
+              { type: "text", text: buildSceneUserText(width, height, name) },
+            ],
+          },
+        ],
+      },
+      { signal },
+    );
+    if (msg.stop_reason === "refusal") throw new Error("이 이미지는 분석할 수 없습니다.");
+    text = msg.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("");
+  } catch (err) {
+    throw new Error(errorMessage(SDK, err));
+  }
+  const { repairDetection } = await import("./sceneImport");
+  return repairDetection(JSON.parse(text));
 }

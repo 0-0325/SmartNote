@@ -2,12 +2,13 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { DETECTION_JSON_SCHEMA, checkDetection, type Detection } from "../../shared/scene.js";
 import { SCENE_PROMPT, buildSceneUserText } from "../../shared/scenePrompts.js";
-import { encodePng, withGrid, type Raster } from "./raster.js";
+import { encodePng, withGrid, type Raster } from "../../shared/raster/raster.js";
+import "./png.js";
 
 export const SCENE_MODEL = "claude-opus-5-5";
 
 export async function detectObjects(client: Anthropic, raster: Raster, name?: string): Promise<Detection> {
-  const image = encodePng(withGrid(raster)).toString("base64");
+  const image = encodePng(withGrid(raster));
   const msg = await client.beta.messages.create({
     model: SCENE_MODEL,
     max_tokens: 16000,

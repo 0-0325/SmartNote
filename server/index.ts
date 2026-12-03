@@ -6,9 +6,9 @@ import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import Anthropic, { toFile } from "@anthropic-ai/sdk";
 import { SYSTEM_PROMPT, TRANSCRIBE_PROMPT, buildUserText } from "../shared/prompts.js";
-import { decodePng } from "./scene/raster.js";
+import { decodePng } from "./scene/png.js";
 import { detectObjects } from "./scene/detect.js";
-import { refine } from "./scene/refine.js";
+import { refine } from "../shared/raster/refine.js";
 import { MAGIC_JSON_SCHEMA, MAGIC_PROMPT, parseMagicEdit } from "../shared/magicPrompts.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));

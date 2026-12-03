@@ -37,7 +37,7 @@ interface SceneBase {
   confidence: number;
   /** 모델이 붙인 짧은 설명. 검색·접근성용 */
   note?: string;
-  /** 일치도 0~1: 다시 그린 모양이 원본 잉크와 얼마나 맞나 (server/scene/fidelity.ts). 글자는 재지 않는다 */
+  /** 일치도 0~1: 다시 그린 모양이 원본 잉크와 얼마나 맞나 (shared/raster/fidelity.ts). 글자는 재지 않는다 */
   fidelity?: number;
 }
 

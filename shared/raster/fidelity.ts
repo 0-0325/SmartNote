@@ -10,10 +10,10 @@
  * 화살표·연결선만 객체로 남긴다. 스티커는 원래 객체를 vector에 보관하고, 매직펜(shared/sceneEdit.ts)이 도형으로 되살린다.
  * 일치도는 되살렸을 때 원본과 얼마나 맞을지 보여 주는 값이다. policy "fidelity"면 기준 미만만 자른다.
  */
-import { PNG } from "pngjs";
-import type { Box, SceneObject, SceneRelation, SceneSticker, Vec2 } from "../../shared/scene.js";
+import { pngBase64 } from "./png.js";
+import type { Box, SceneObject, SceneRelation, SceneSticker, Vec2 } from "../scene.js";
 import type { Ink, Raster } from "./raster.js";
-import { pathPolylines } from "../../shared/scenePath.js";
+import { pathPolylines } from "../scenePath.js";
 export { pathPolylines };
 
 export const DEFAULT_FIDELITY_THRESHOLD = 0.55;
@@ -116,8 +116,8 @@ export function fidelity(ink: Ink, o: SceneObject, all: SceneObject[]): number |
 }
 
 /** 영역을 잘라 배경(종이)을 투명하게 지운 PNG (누끼) */
-export function cutoutPng(r: Raster, b: Box): Buffer {
-  const png = new PNG({ width: b.w, height: b.h });
+export function cutoutPng(r: Raster, b: Box): string {
+  const png = { data: new Uint8Array(b.w * b.h * 4) };
   for (let y = 0; y < b.h; y++)
     for (let x = 0; x < b.w; x++) {
       const s = ((b.y + y) * r.width + (b.x + x)) * 4, d = (y * b.w + x) * 4;
@@ -127,7 +127,7 @@ export function cutoutPng(r: Raster, b: Box): Buffer {
       png.data[d + 2] = r.rgba[s + 2];
       png.data[d + 3] = Math.max(0, Math.min(255, (dark - 30) * 6));
     }
-  return PNG.sync.write(png);
+  return pngBase64(png.data, b.w, b.h);
 }
 
 export interface FallbackResult {
@@ -213,7 +213,7 @@ export function stickerFallback(
       id: newId(), type: "sticker", bbox: box, color: o.color, strokeWidth: o.strokeWidth, confidence: o.confidence,
       ...(o.note ? { note: o.note } : {}),
       ...(o.fidelity != null ? { fidelity: o.fidelity } : {}),
-      image: "data:image/png;base64," + cutoutPng(raster, box).toString("base64"),
+      image: "data:image/png;base64," + cutoutPng(raster, box),
       caption: [...vector.map((p) => p.note), ...texts].filter(Boolean).join(" · ").slice(0, 300),
       reason: policy === "all" ? "cutout" : "low_fidelity",
       absorbed: vector.map((p) => ({ id: p.id, type: p.type, ...(p.type === "text" ? { text: p.text } : {}), ...(p.note ? { note: p.note } : {}) })),
@@ -233,6 +233,6 @@ export function fillCutouts(raster: Raster, stickers: SceneSticker[]): void {
     const x = Math.max(0, Math.floor(s.bbox.x)), y = Math.max(0, Math.floor(s.bbox.y));
     const box: Box = { x, y, w: Math.min(raster.width, Math.ceil(s.bbox.x + s.bbox.w)) - x, h: Math.min(raster.height, Math.ceil(s.bbox.y + s.bbox.h)) - y };
     s.bbox = box;
-    s.image = "data:image/png;base64," + cutoutPng(raster, box).toString("base64");
+    s.image = "data:image/png;base64," + cutoutPng(raster, box);
   }
 }

@@ -303,7 +303,7 @@ async function cropFrom(img: ImageObj, box: Rect): Promise<string | null> {
 /* ---------------- 메모 사진 가져오기 ---------------- */
 
 /** 사진 → PNG(긴 변 1600px 이하) base64 */
-async function toPng(file: File): Promise<{ base64: string; w: number; h: number }> {
+async function toPng(file: File): Promise<{ base64: string; w: number; h: number; width: number; height: number; data: Uint8ClampedArray }> {
   const bmp = await createImageBitmap(file);
   const s = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
   const cv = document.createElement("canvas");
@@ -313,7 +313,8 @@ async function toPng(file: File): Promise<{ base64: string; w: number; h: number
   cx.fillStyle = "#fff";
   cx.fillRect(0, 0, cv.width, cv.height);
   cx.drawImage(bmp, 0, 0, cv.width, cv.height);
-  return { base64: cv.toDataURL("image/png").split(",")[1], w: cv.width, h: cv.height };
+  const data = cx.getImageData(0, 0, cv.width, cv.height).data;
+  return { base64: cv.toDataURL("image/png").split(",")[1], w: cv.width, h: cv.height, width: cv.width, height: cv.height, data };
 }
 
 /** 메모 사진을 지금 페이지에 객체로 가져온다: 도형·그림은 누끼, 글은 텍스트, 화살표·연결선은 펜 획 */
@@ -324,7 +325,7 @@ export async function importMemoPhoto(pageId: string, file: File, at: { x: numbe
   st.toast("메모 사진을 객체로 나누는 중입니다… (30초쯤 걸려요)", "info");
   try {
     const png = await toPng(file);
-    const scene = await importScene(png.base64, file.name, st.settings);
+    const scene = await importScene(png, file.name, st.settings);
     const vis = viewApi.visibleRect();
     const s = Math.min(1, (page.width - 80) / png.w, vis ? (vis.w - 80) / png.w : 1);
     const dx = Math.max(20, Math.min(at.x, page.width - png.w * s - 20)), dy = Math.max(20, at.y);
