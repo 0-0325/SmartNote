@@ -6,9 +6,9 @@
  *            (글·스티커는 상자 전체가 덮는 것으로 본다. 글자는 손글씨 모양이 아니라 읽은 글자로 보관하므로)
  *   일치도 = 둘 가운데 낮은 값. 선은 맞는데 안의 그림을 못 담았거나(재현율↓), 영역은 덮었는데 선이 엉뚱한 곳(정밀도↓) 모두 낮게 나온다
  *
- * 일치도가 기준보다 낮은 도형·자유 획(화살표 제외)은 도형이나 선으로는 원본을 담지 못한 것이다.
- * 그 영역을 원본에서 잘라 배경을 지운 그림(누끼) 스티커로 바꾸고, 영역 안에 통째로 든 객체는 스티커에 담는다.
- * 연결선과 화살표는 무엇과 무엇을 잇는지가 본체이므로 자르지 않고 일치도만 적는다.
+ * 기본(policy "all")은 도형과 그림(안에 글이 있어도)을 모두 원본에서 잘라 배경을 지운 그림(누끼) 스티커로 넣고,
+ * 화살표·연결선만 객체로 남긴다. 스티커는 원래 객체를 vector에 보관하고, 매직펜(shared/sceneEdit.ts)이 도형으로 되살린다.
+ * 일치도는 되살렸을 때 원본과 얼마나 맞을지 보여 주는 값이다. policy "fidelity"면 기준 미만만 자른다.
  */
 import { PNG } from "pngjs";
 import type { Box, SceneObject, SceneRelation, SceneSticker, Vec2 } from "../../shared/scene.js";
@@ -168,27 +168,65 @@ export function cutoutPng(r: Raster, b: Box): Buffer {
 export interface FallbackResult {
   objects: SceneObject[];
   relations: SceneRelation[];
-  /** 스티커로 바꾼 객체: 원래 id → 스티커 id */
+  /** 그림으로 바꾼 객체: 원래 id → 스티커 id */
   replaced: Record<string, string>;
 }
 
+/** 어떤 도형·그림을 누끼로 바꿀지
+ *   all:      도형과 자유 획(화살표 제외)을 모두. 화살표·연결선만 객체로 남는다 (기본, 매직펜으로 도형을 되살린다)
+ *   fidelity: 일치도가 기준보다 낮은 것만
+ *   none:     바꾸지 않고 일치도만 적는다 */
+export type CutoutPolicy = "all" | "fidelity" | "none";
+
+const isLink = (o: SceneObject) => o.type === "connector" || (o.type === "path" && o.role === "arrow");
+const cuttable = (o: SceneObject) => o.type === "shape" || (o.type === "path" && o.role !== "arrow");
+const pad = (b: Box, k: number): Box => ({ x: b.x - k, y: b.y - k, w: b.w + 2 * k, h: b.h + 2 * k });
+const areaOf = (o: SceneObject) => o.bbox.w * o.bbox.h;
+const centerIn = (a: Box, b: Box) => a.x + a.w / 2 >= b.x && a.x + a.w / 2 <= b.x + b.w && a.y + a.h / 2 >= b.y && a.y + a.h / 2 <= b.y + b.h;
+
+/** 사라진 객체를 가리키던 것(자식, 연결선 끝, 화살표, 관계)을 to로 옮긴다 */
+export function retarget(objects: SceneObject[], relations: SceneRelation[], gone: Set<string>, to: string): SceneRelation[] {
+  for (const p of objects) {
+    if (p.type === "shape") p.children = p.children.filter((c) => !gone.has(c));
+    if (p.type === "connector") {
+      for (const e of [p.from, p.to]) if (e.id && gone.has(e.id)) e.id = to;
+      if (p.label && gone.has(p.label)) p.label = null;
+    }
+    if (p.type === "path") {
+      if (p.fromId && gone.has(p.fromId)) p.fromId = to;
+      if (p.toId && gone.has(p.toId)) p.toId = to;
+    }
+  }
+  const seen = new Set<string>();
+  return relations.flatMap((r) => {
+    const from = gone.has(r.from) ? to : r.from, t = gone.has(r.to) ? to : r.to;
+    const key = `${r.kind}|${from}|${t}`;
+    if (from === t || seen.has(key)) return [];
+    seen.add(key);
+    return [{ ...r, from, to: t }];
+  });
+}
+
+/** 가장 바깥 것만 (안에 든 것은 바깥 것의 누끼에 함께 담긴다) */
+export function outermost(list: SceneObject[]): SceneObject[] {
+  return list.filter((o) => !list.some((p) => p !== o && areaOf(p) > areaOf(o) && within(o.bbox, pad(p.bbox, 6))));
+}
+
 /**
- * 객체마다 일치도를 재서 `fidelity`에 적고, 기준 미만인 도형·자유 획을 누끼 스티커로 바꾼다.
- * 작은 객체부터 잰다. 큰 영역이 작은 것을 통째로 담으면 작은 것은 따로 자르지 않는다.
+ * 객체마다 일치도를 `fidelity`에 적고, 정책에 따라 도형·그림을 누끼 스티커로 바꾼다.
+ * 스티커는 담긴 원래 객체를 `vector`에 보관하므로 매직펜(shared/sceneEdit.ts)이 도형으로 되살릴 수 있다.
  */
-export function stickerFallback(raster: Raster, ink: Ink, objects: SceneObject[], relations: SceneRelation[], threshold = DEFAULT_FIDELITY_THRESHOLD): FallbackResult {
+export function stickerFallback(
+  raster: Raster, ink: Ink, objects: SceneObject[], relations: SceneRelation[],
+  opts: { policy?: CutoutPolicy; threshold?: number } = {},
+): FallbackResult {
+  const policy = opts.policy ?? "all", threshold = opts.threshold ?? DEFAULT_FIDELITY_THRESHOLD;
   let objs = objects.slice();
-  const areaOf = (o: SceneObject) => o.bbox.w * o.bbox.h;
-  const low: SceneObject[] = [];
   for (const o of objs.filter((p) => p.type !== "text" && p.type !== "sticker").sort((a, b) => areaOf(a) - areaOf(b))) {
     const f = fidelity(ink, o, objs);
-    if (f == null) continue;
-    o.fidelity = Math.round(f * 100) / 100;
-    const croppable = o.type === "shape" || (o.type === "path" && o.role !== "arrow");
-    if (croppable && f < threshold) low.push(o);
+    if (f != null) o.fidelity = Math.round(f * 100) / 100;
   }
-  const pad = (b: Box, k: number): Box => ({ x: b.x - k, y: b.y - k, w: b.w + 2 * k, h: b.h + 2 * k });
-  const roots = low.filter((o) => !low.some((p) => p !== o && areaOf(p) > areaOf(o) && within(o.bbox, pad(p.bbox, 6))));
+  const picked = policy === "none" ? [] : objs.filter((o) => cuttable(o) && (policy === "all" || (o.fidelity != null && o.fidelity < threshold)));
   const replaced: Record<string, string> = {};
   let rels = relations.slice();
   let k = 1;
@@ -196,43 +234,40 @@ export function stickerFallback(raster: Raster, ink: Ink, objects: SceneObject[]
     while (objs.some((o) => o.id === `k${k}`)) k++;
     return `k${k++}`;
   };
-  for (const o of roots) {
+  for (const o of outermost(picked)) {
     if (!objs.includes(o)) continue;
     const want = pad(o.bbox, 6);
     const x = Math.max(0, Math.floor(want.x)), y = Math.max(0, Math.floor(want.y));
     const box: Box = { x, y, w: Math.min(raster.width, Math.ceil(want.x + want.w)) - x, h: Math.min(raster.height, Math.ceil(want.y + want.h)) - y };
-    const absorbed = objs.filter((p) => p !== o && within(p.bbox, box));
+    // 화살표·연결선은 남긴다. 글은 가운데가 영역 안이면 담는다 (누끼 위에 같은 글이 겹쳐 보이지 않게)
+    const absorbed = objs.filter((p) => p !== o && !isLink(p) && (within(p.bbox, box) || (p.type === "text" && centerIn(p.bbox, box))));
     const gone = new Set([o.id, ...absorbed.map((p) => p.id)]);
-    const texts = [o, ...absorbed].flatMap((p) => (p.type === "text" ? [p.text.replace(/\n/g, " ")] : []));
+    const vector = [o, ...absorbed].flatMap((p) => (p.type === "sticker" && p.vector ? p.vector : [p])).map((p) => structuredClone(p));
+    const texts = vector.flatMap((p) => (p.type === "text" ? [p.text.replace(/\n/g, " ")] : []));
     const sticker: SceneSticker = {
       id: newId(), type: "sticker", bbox: box, color: o.color, strokeWidth: o.strokeWidth, confidence: o.confidence,
       ...(o.note ? { note: o.note } : {}),
-      fidelity: o.fidelity,
+      ...(o.fidelity != null ? { fidelity: o.fidelity } : {}),
       image: "data:image/png;base64," + cutoutPng(raster, box).toString("base64"),
-      caption: [o.note, ...absorbed.map((p) => p.note), ...texts].filter(Boolean).join(" · ").slice(0, 300),
-      reason: "low_fidelity",
-      absorbed: [o, ...absorbed].map((p) => ({ id: p.id, type: p.type, ...(p.type === "text" ? { text: p.text } : {}), ...(p.note ? { note: p.note } : {}) })),
+      caption: [...vector.map((p) => p.note), ...texts].filter(Boolean).join(" · ").slice(0, 300),
+      reason: policy === "all" ? "cutout" : "low_fidelity",
+      absorbed: vector.map((p) => ({ id: p.id, type: p.type, ...(p.type === "text" ? { text: p.text } : {}), ...(p.note ? { note: p.note } : {}) })),
+      vector,
     };
     for (const id of gone) replaced[id] = sticker.id;
     objs = objs.filter((p) => !gone.has(p.id));
-    for (const p of objs) {
-      if (p.type === "shape") p.children = p.children.filter((c) => !gone.has(c));
-      if (p.type === "connector") for (const e of [p.from, p.to]) if (e.id && gone.has(e.id)) e.id = sticker.id;
-      if (p.type === "path") {
-        if (p.fromId && gone.has(p.fromId)) p.fromId = sticker.id;
-        if (p.toId && gone.has(p.toId)) p.toId = sticker.id;
-      }
-      if (p.type === "connector" && p.label && gone.has(p.label)) p.label = null;
-    }
+    rels = retarget(objs, rels, gone, sticker.id);
     objs.push(sticker);
-    const seen = new Set<string>();
-    rels = rels.flatMap((r) => {
-      const from = gone.has(r.from) ? sticker.id : r.from, to = gone.has(r.to) ? sticker.id : r.to;
-      const key = `${r.kind}|${from}|${to}`;
-      if (from === to || seen.has(key)) return [];
-      seen.add(key);
-      return [{ ...r, from, to }];
-    });
   }
   return { objects: objs, relations: rels, replaced };
+}
+
+/** 매직펜이 남긴 안쪽 스티커(image가 빈 것)에 원본 누끼를 채운다 */
+export function fillCutouts(raster: Raster, stickers: SceneSticker[]): void {
+  for (const s of stickers) {
+    const x = Math.max(0, Math.floor(s.bbox.x)), y = Math.max(0, Math.floor(s.bbox.y));
+    const box: Box = { x, y, w: Math.min(raster.width, Math.ceil(s.bbox.x + s.bbox.w)) - x, h: Math.min(raster.height, Math.ceil(s.bbox.y + s.bbox.h)) - y };
+    s.bbox = box;
+    s.image = "data:image/png;base64," + cutoutPng(raster, box).toString("base64");
+  }
 }

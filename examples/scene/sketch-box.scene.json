@@ -8,30 +8,6 @@
   "caption": "상자 안에 그린 풍경 스케치와 옆의 빈 원",
   "objects": [
     {
-      "id": "s2",
-      "bbox": {
-        "x": 401,
-        "y": 111,
-        "w": 158.1,
-        "h": 138.1
-      },
-      "color": "#282828",
-      "strokeWidth": 2.6,
-      "confidence": 0.9,
-      "note": "빈 원",
-      "type": "shape",
-      "kind": "ellipse",
-      "geometry": {
-        "cx": 480,
-        "cy": 180,
-        "rx": 79,
-        "ry": 69
-      },
-      "children": [],
-      "ink": "M470 111Q490 111 502 114Q514 117 523.5 122.5Q533 128 540.5 136Q548 144 552.5 154Q557 164 558 175Q559 186 556 196.5Q553 207 549 213.5Q545 220 537.5 227Q530 234 520 239Q510 244 499 246.5Q488 249 480 249Q472 249 462.5 247Q453 245 443 240.5Q433 236 429.5 233.5Q426 231 418.5 223Q411 215 407.5 208Q404 201 402.5 194.5Q401 188 401.5 177Q402 166 405 158Q408 150 411 145.5Q414 141 424 132Q434 123 444.5 118.5Q455 114 462 113L469 112",
-      "fidelity": 1
-    },
-    {
       "id": "k1",
       "type": "sticker",
       "bbox": {
@@ -47,12 +23,103 @@
       "fidelity": 0.52,
       "image": "data:image/png;base64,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",
       "caption": "풍경 스케치를 담은 상자",
-      "reason": "low_fidelity",
+      "reason": "cutout",
       "absorbed": [
         {
           "id": "s1",
           "type": "shape",
           "note": "풍경 스케치를 담은 상자"
+        }
+      ],
+      "vector": [
+        {
+          "id": "s1",
+          "bbox": {
+            "x": 60,
+            "y": 60,
+            "w": 241,
+            "h": 241
+          },
+          "color": "#282828",
+          "strokeWidth": 2.9,
+          "confidence": 0.6,
+          "note": "풍경 스케치를 담은 상자",
+          "type": "shape",
+          "kind": "rect",
+          "geometry": {
+            "points": [
+              [
+                65.6,
+                60.9
+              ],
+              [
+                299,
+                61
+              ],
+              [
+                299,
+                298.8
+              ],
+              [
+                60.1,
+                299.1
+              ]
+            ]
+          },
+          "children": [],
+          "ink": "M62 61L299 61L298 299L61 299L62 62",
+          "fidelity": 0.52
+        }
+      ]
+    },
+    {
+      "id": "k2",
+      "type": "sticker",
+      "bbox": {
+        "x": 395,
+        "y": 105,
+        "w": 171,
+        "h": 151
+      },
+      "color": "#282828",
+      "strokeWidth": 2.6,
+      "confidence": 0.9,
+      "note": "빈 원",
+      "fidelity": 1,
+      "image": "data:image/png;base64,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",
+      "caption": "빈 원",
+      "reason": "cutout",
+      "absorbed": [
+        {
+          "id": "s2",
+          "type": "shape",
+          "note": "빈 원"
+        }
+      ],
+      "vector": [
+        {
+          "id": "s2",
+          "bbox": {
+            "x": 401,
+            "y": 111,
+            "w": 158.1,
+            "h": 138.1
+          },
+          "color": "#282828",
+          "strokeWidth": 2.6,
+          "confidence": 0.9,
+          "note": "빈 원",
+          "type": "shape",
+          "kind": "ellipse",
+          "geometry": {
+            "cx": 480,
+            "cy": 180,
+            "rx": 79,
+            "ry": 69
+          },
+          "children": [],
+          "ink": "M470 111Q490 111 502 114Q514 117 523.5 122.5Q533 128 540.5 136Q548 144 552.5 154Q557 164 558 175Q559 186 556 196.5Q553 207 549 213.5Q545 220 537.5 227Q530 234 520 239Q510 244 499 246.5Q488 249 480 249Q472 249 462.5 247Q453 245 443 240.5Q433 236 429.5 233.5Q426 231 418.5 223Q411 215 407.5 208Q404 201 402.5 194.5Q401 188 401.5 177Q402 166 405 158Q408 150 411 145.5Q414 141 424 132Q434 123 444.5 118.5Q455 114 462 113L469 112",
+          "fidelity": 1
         }
       ]
     }
@@ -61,6 +128,6 @@
   "generator": {
     "model": "recorded: 시험용으로 손으로 쓴 비전 결과",
     "pipeline": "smartnote-scene/1 (vision detect → pixel refine)",
-    "createdAt": "2026-12-03T00:12:56.618Z"
+    "createdAt": "2026-12-03T00:25:49.128Z"
   }
 }

@@ -5,7 +5,8 @@
  *
  *   --detection       모델을 부르지 않고 저장해 둔 비전 결과를 쓴다 (재현·시험용)
  *   --save-detection  이번에 받은 비전 결과를 저장한다
- *   --fidelity <0~1>  일치도 기준 (기본 0.55, 0이면 끔). 이보다 낮은 도형·자유 획은 원본을 잘라 그림으로
+ *   --cutout <all|fidelity|none>  누끼 정책. 기본 all: 도형·그림은 모두 원본 누끼, 화살표·연결선만 객체
+ *   --fidelity <0~1>  --cutout fidelity일 때 기준 (기본 0.55)
  */
 import "dotenv/config";
 import fs from "node:fs";
@@ -50,8 +51,13 @@ async function main() {
     if (save) fs.writeFileSync(save, JSON.stringify({ model, detection: det }, null, 2));
   }
 
-  const fid = arg("--fidelity");
-  const { doc, warnings } = refine(raster, det, { name: path.basename(input), model, ...(fid != null ? { fidelityThreshold: Number(fid) } : {}) });
+  const fid = arg("--fidelity"), cut = arg("--cutout");
+  if (cut && !["all", "fidelity", "none"].includes(cut)) throw new Error("--cutout은 all, fidelity, none 가운데 하나");
+  const { doc, warnings } = refine(raster, det, {
+    name: path.basename(input), model,
+    ...(cut ? { cutout: cut as "all" | "fidelity" | "none" } : {}),
+    ...(fid != null ? { fidelityThreshold: Number(fid) } : {}),
+  });
   fs.mkdirSync(outDir, { recursive: true });
   const base = path.join(outDir, name);
   fs.writeFileSync(`${base}.scene.json`, JSON.stringify(doc, null, 2));
