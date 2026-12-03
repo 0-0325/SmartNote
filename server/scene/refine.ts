@@ -10,6 +10,7 @@ import type {
   Box, Detection, DetectedObject, SceneDoc, SceneObject, SceneRelation, Vec2,
 } from "../../shared/scene.js";
 import { SCENE_VERSION } from "../../shared/scene.js";
+import { DEFAULT_FIDELITY_THRESHOLD, stickerFallback } from "./fidelity.js";
 import {
   type Ellipse, type Ink, type Raster, colorClass, components, ellipseAnchor, ellipseDistance, encodePng,
   extractInk, fitEllipse, hexOf, parseColor, sameColor, skeletonize, toPathD, tracePolylines,
@@ -163,7 +164,11 @@ function strokeBand(dists: number[], min: number): number {
   return band;
 }
 
-export function refine(raster: Raster, det: Detection, opts: { name: string; model: string }): RefineResult {
+export function refine(
+  raster: Raster,
+  det: Detection,
+  opts: { name: string; model: string; /** 일치도 기준 (0이면 끔) */ fidelityThreshold?: number },
+): RefineResult {
   const { width: W, height: H } = raster;
   const ink: Ink = extractInk(raster);
   const owner = new Int32Array(W * H).fill(-1);
@@ -369,7 +374,7 @@ export function refine(raster: Raster, det: Detection, opts: { name: string; mod
         scene.push({
           ...base, bbox: crop, type: "sticker",
           image: "data:image/png;base64," + encodePng(raster, crop).toString("base64"),
-          caption: o.caption ?? "",
+          caption: o.caption ?? "", reason: "model",
         });
         break;
       }
@@ -402,13 +407,25 @@ export function refine(raster: Raster, det: Detection, opts: { name: string; mod
       if (c?.type === "connector" && t?.type === "text") c.label = t.id;
     }
 
+  /* 5. 일치도: 도형·선으로 원본을 담지 못한 곳은 원본을 잘라(누끼) 그림으로 */
+  const threshold = opts.fidelityThreshold ?? DEFAULT_FIDELITY_THRESHOLD;
+  let objects = scene, finalRelations = relations;
+  if (threshold > 0) {
+    const fb = stickerFallback(raster, ink, scene, relations, threshold);
+    objects = fb.objects;
+    finalRelations = fb.relations;
+    const by = new Map<string, string[]>();
+    for (const [from, to] of Object.entries(fb.replaced)) by.set(to, [...(by.get(to) ?? []), from]);
+    for (const [to, from] of by) warnings.push(`일치도 ${Math.round(threshold * 100)}% 미만: ${from.join(", ")} → 그림 ${to}`);
+  }
+
   return {
     doc: {
       version: SCENE_VERSION,
       source: { name: opts.name, width: W, height: H },
       caption: det.caption,
-      objects: scene,
-      relations,
+      objects,
+      relations: finalRelations,
       generator: { model: opts.model, pipeline: "smartnote-scene/1 (vision detect → pixel refine)", createdAt: new Date().toISOString() },
     },
     warnings,

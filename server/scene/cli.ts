@@ -5,6 +5,7 @@
  *
  *   --detection       모델을 부르지 않고 저장해 둔 비전 결과를 쓴다 (재현·시험용)
  *   --save-detection  이번에 받은 비전 결과를 저장한다
+ *   --fidelity <0~1>  일치도 기준 (기본 0.55, 0이면 끔). 이보다 낮은 도형·자유 획은 원본을 잘라 그림으로
  */
 import "dotenv/config";
 import fs from "node:fs";
@@ -49,7 +50,8 @@ async function main() {
     if (save) fs.writeFileSync(save, JSON.stringify({ model, detection: det }, null, 2));
   }
 
-  const { doc, warnings } = refine(raster, det, { name: path.basename(input), model });
+  const fid = arg("--fidelity");
+  const { doc, warnings } = refine(raster, det, { name: path.basename(input), model, ...(fid != null ? { fidelityThreshold: Number(fid) } : {}) });
   fs.mkdirSync(outDir, { recursive: true });
   const base = path.join(outDir, name);
   fs.writeFileSync(`${base}.scene.json`, JSON.stringify(doc, null, 2));

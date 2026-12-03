@@ -1,0 +1,55 @@
+{
+  "model": "recorded: 시험용으로 손으로 쓴 비전 결과",
+  "detection": {
+    "caption": "상자 안에 그린 풍경 스케치와 옆의 빈 원",
+    "objects": [
+      {
+        "id": "s1",
+        "type": "shape",
+        "bbox": [
+          60,
+          60,
+          242,
+          242
+        ],
+        "color": "black",
+        "confidence": 0.6,
+        "note": "풍경 스케치를 담은 상자",
+        "text": null,
+        "shapeKind": "rect",
+        "children": [],
+        "fromId": null,
+        "toId": null,
+        "lineStyle": null,
+        "pathRole": null,
+        "arrowhead": null,
+        "pointsTo": null,
+        "caption": null
+      },
+      {
+        "id": "s2",
+        "type": "shape",
+        "bbox": [
+          400,
+          110,
+          162,
+          142
+        ],
+        "color": "black",
+        "confidence": 0.9,
+        "note": "빈 원",
+        "text": null,
+        "shapeKind": "ellipse",
+        "children": [],
+        "fromId": null,
+        "toId": null,
+        "lineStyle": null,
+        "pathRole": null,
+        "arrowhead": null,
+        "pointsTo": null,
+        "caption": null
+      }
+    ],
+    "relations": []
+  }
+}
