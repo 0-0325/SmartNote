@@ -107,13 +107,13 @@ export function TopBar() {
       </div>
 
       <div className="topbar-group zoom">
-        <button className="icon-btn" title="축소" onClick={() => viewApi.zoomBy(1 / 1.2)}>
+        <button className="icon-btn" title="축소" onClick={() => viewApi.zoomBy(1 / 1.1)}>
           <Minus size={15} />
         </button>
         <button className="zoom-label" title="100%로" onClick={() => viewApi.setZoom(1)}>
           {Math.round(zoom * 100)}%
         </button>
-        <button className="icon-btn" title="확대" onClick={() => viewApi.zoomBy(1.2)}>
+        <button className="icon-btn" title="확대" onClick={() => viewApi.zoomBy(1.1)}>
           <Plus size={15} />
         </button>
         <button className="icon-btn" title="폭에 맞추기" onClick={() => viewApi.fitWidth()}>

@@ -2197,3 +2197,163 @@ kbd {
     animation: none;
   }
 }
+
+/* ---------------- 도구 모음 자리 옮기기 (길게 눌러 끌기 → 모서리·꼭짓점에 자석처럼) ---------------- */
+.toolbar {
+  transition: top 0.18s ease, left 0.18s ease, right 0.18s ease, bottom 0.18s ease;
+}
+.toolbar.dock-bottom {
+  top: auto;
+  bottom: 14px;
+  flex-direction: column-reverse;
+}
+.toolbar.dock-left,
+.toolbar.dock-right {
+  top: 50%;
+  transform: translateY(-50%);
+  align-items: center;
+  max-width: none;
+  max-height: calc(100% - 24px);
+}
+.toolbar.dock-left {
+  left: 14px;
+  flex-direction: row;
+}
+.toolbar.dock-right {
+  left: auto;
+  right: 14px;
+  flex-direction: row-reverse;
+}
+.tool-group.vertical {
+  flex-direction: column;
+  max-height: calc(100vh - 140px);
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.toolbar.vertical .tool-btn span {
+  display: none;
+}
+.toolbar.vertical .tool-btn {
+  min-width: 40px;
+  width: 40px;
+}
+.tool-group.vertical .divider {
+  width: 22px;
+  height: 1px;
+  margin: 4px 0;
+}
+.toolbar.vertical .tool-options {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  max-width: 230px;
+  max-height: calc(100vh - 140px);
+  overflow-y: auto;
+}
+.toolbar.vertical .tool-options .divider {
+  width: 22px;
+  height: 1px;
+  margin: 4px 0;
+}
+.toolbar.vertical .tool-options .hint {
+  white-space: normal;
+  max-width: 200px;
+}
+/* 세로·아래 툴바의 말풍선은 옆·위로 */
+.toolbar.dock-left [data-tip]:hover::after,
+.toolbar.corner.dock-tl [data-tip]:hover::after,
+.toolbar.corner.dock-bl [data-tip]:hover::after {
+  top: 50%;
+  left: calc(100% + 8px);
+  transform: translateY(-50%);
+}
+.toolbar.dock-right [data-tip]:hover::after,
+.toolbar.corner.dock-tr [data-tip]:hover::after,
+.toolbar.corner.dock-br [data-tip]:hover::after {
+  top: 50%;
+  left: auto;
+  right: calc(100% + 8px);
+  transform: translateY(-50%);
+}
+.toolbar.dock-bottom [data-tip]:hover::after {
+  top: auto;
+  bottom: calc(100% + 8px);
+}
+
+/* 꼭짓점: 한 도구만 보이는 원. 누르면 도구 목록이 꼭짓점에서 펼쳐짐 */
+.toolbar.corner {
+  transform: none;
+  max-width: none;
+  gap: 8px;
+}
+.toolbar.dock-tl { top: 14px; left: 14px; align-items: flex-start; }
+.toolbar.dock-tr { top: 14px; left: auto; right: 14px; align-items: flex-end; }
+.toolbar.dock-bl { top: auto; bottom: 14px; left: 14px; align-items: flex-start; flex-direction: column-reverse; }
+.toolbar.dock-br { top: auto; bottom: 14px; left: auto; right: 14px; align-items: flex-end; flex-direction: column-reverse; }
+.tool-orb {
+  pointer-events: auto;
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  color: var(--accent, var(--text));
+  background: var(--elev);
+  backdrop-filter: blur(14px) saturate(1.6);
+  -webkit-backdrop-filter: blur(14px) saturate(1.6);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  cursor: pointer;
+  transition: transform 0.12s ease;
+}
+.tool-orb:hover {
+  transform: scale(1.05);
+}
+.tool-orb.open {
+  box-shadow: var(--shadow), 0 0 0 3px rgba(var(--accent-rgb), 0.25);
+}
+.toolbar.corner .tool-group.vertical {
+  animation: pop 0.14s ease-out;
+  max-height: calc(100vh - 200px);
+}
+
+/* 끄는 중: 원이 손을 따라오고, 붙을 자리를 미리 보여 줌 */
+.toolbar.dragging {
+  transform: translate(-50%, -50%);
+  transition: none;
+  max-width: none;
+  z-index: 40;
+}
+.toolbar.dragging .tool-orb {
+  cursor: grabbing;
+  transform: scale(1.08);
+  box-shadow: var(--shadow), 0 10px 30px rgba(0, 0, 0, 0.18);
+  animation: orb-in 0.16s ease-out;
+}
+@keyframes orb-in {
+  from { transform: scale(0.6); opacity: 0.4; }
+  to { transform: scale(1.08); opacity: 1; }
+}
+.dock-preview {
+  position: absolute;
+  z-index: 14;
+  pointer-events: none;
+  border: 2px dashed rgba(var(--accent-rgb), 0.55);
+  background: rgba(var(--accent-rgb), 0.08);
+  border-radius: 16px;
+  transition: all 0.14s ease;
+}
+.dock-preview.dock-top { top: 10px; left: 50%; width: min(620px, 70%); height: 54px; transform: translateX(-50%); }
+.dock-preview.dock-bottom { bottom: 10px; left: 50%; width: min(620px, 70%); height: 54px; transform: translateX(-50%); }
+.dock-preview.dock-left { left: 10px; top: 50%; width: 54px; height: min(560px, 70%); transform: translateY(-50%); }
+.dock-preview.dock-right { right: 10px; top: 50%; width: 54px; height: min(560px, 70%); transform: translateY(-50%); }
+.dock-preview.dock-tl,
+.dock-preview.dock-tr,
+.dock-preview.dock-bl,
+.dock-preview.dock-br { width: 60px; height: 60px; border-radius: 50%; }
+.dock-preview.dock-tl { top: 10px; left: 10px; }
+.dock-preview.dock-tr { top: 10px; right: 10px; }
+.dock-preview.dock-bl { bottom: 10px; left: 10px; }
+.dock-preview.dock-br { bottom: 10px; right: 10px; }
+@media (prefers-reduced-motion: reduce) {
+  .toolbar, .dock-preview, .tool-orb { transition: none; animation: none; }
+}

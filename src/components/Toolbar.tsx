@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pointer, Eraser, Hand, Highlighter, Lasso, PenLine, ScanText, Sparkles, Table2, Type, BookOpen, Wand2, ImagePlus } from "lucide-react";
 import { importMemoPhoto } from "../magic";
 import { viewApi } from "../viewport";
@@ -20,47 +20,179 @@ const PEN_SIZES = [2, 4, 7];
 const HL_SIZES = [14, 22, 32];
 const ERASER_SIZES = [8, 14, 28];
 
+/** 도구 모음 자리: 위·아래·왼쪽·오른쪽 모서리(펼친 툴바) 또는 네 꼭짓점(한 도구만 보이는 원) */
+export type Dock = "top" | "bottom" | "left" | "right" | "tl" | "tr" | "bl" | "br";
+const CORNERS: Dock[] = ["tl", "tr", "bl", "br"];
+const LONG_PRESS_MS = 420;
+/** 꼭짓점으로 끌려가는 거리 (두 변에서 모두 이만큼 안쪽이면 꼭짓점) */
+const CORNER_PULL = 150;
+
+/** 끄는 자리 → 붙을 곳. 꼭짓점 근처면 꼭짓점, 아니면 가장 가까운 모서리 */
+export function snapDock(x: number, y: number, w: number, h: number): Dock {
+  const dl = x, dr = w - x, dt = y, db = h - y;
+  const nearX = Math.min(dl, dr) < CORNER_PULL, nearY = Math.min(dt, db) < CORNER_PULL;
+  if (nearX && nearY) return `${dt <= db ? "t" : "b"}${dl <= dr ? "l" : "r"}` as Dock;
+  const m = Math.min(dl, dr, dt, db);
+  return m === dt ? "top" : m === db ? "bottom" : m === dl ? "left" : "right";
+}
+
+const EXTRA_ICONS: Partial<Record<Tool, React.ReactNode>> = {
+  magic: <Wand2 size={19} />,
+  convert: <ScanText size={19} />,
+  ai: <Sparkles size={19} />,
+};
+
 export function Toolbar() {
   const tool = useStore((s) => s.tool);
   const setTool = useStore((s) => s.setTool);
   const penEraserHeld = useStore((s) => s.penEraserHeld);
   const penOnly = useStore((s) => s.settings.penOnly);
+  const dock = useStore((s) => s.settings.toolbarDock ?? "top");
   const setSettings = useStore((s) => s.setSettings);
+  const ref = useRef<HTMLDivElement>(null);
+  const [drag, setDrag] = useState<{ x: number; y: number; snap: Dock } | null>(null);
+  const [cornerOpen, setCornerOpen] = useState(false);
+  const corner = CORNERS.includes(dock);
+
+  /** 툴바(아무 버튼 위에서나)를 길게 누르면 원으로 접혀 손에 붙고, 놓은 곳 근처의 모서리·꼭짓점에 자석처럼 붙는다 */
+  const onPointerDownCapture = (e: React.PointerEvent) => {
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    const target = e.target as HTMLElement;
+    if (target.closest("input, select, textarea, .grid-picker")) return;
+    const stage = ref.current?.parentElement;
+    if (!stage) return;
+    const sx = e.clientX, sy = e.clientY, id = e.pointerId;
+    let active = false;
+    const at = (cx: number, cy: number) => {
+      const r = stage.getBoundingClientRect();
+      const x = Math.max(0, Math.min(r.width, cx - r.left)), y = Math.max(0, Math.min(r.height, cy - r.top));
+      return { x, y, snap: snapDock(x, y, r.width, r.height) };
+    };
+    const cleanup = () => {
+      clearTimeout(timer);
+      window.removeEventListener("pointermove", move, true);
+      window.removeEventListener("pointerup", up, true);
+      window.removeEventListener("pointercancel", up, true);
+    };
+    const timer = window.setTimeout(() => {
+      active = true;
+      setCornerOpen(false);
+      setDrag(at(sx, sy));
+      navigator.vibrate?.(10);
+    }, LONG_PRESS_MS);
+    const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== id) return;
+      if (!active) {
+        if (Math.hypot(ev.clientX - sx, ev.clientY - sy) > 6) cleanup();
+        return;
+      }
+      ev.preventDefault();
+      setDrag(at(ev.clientX, ev.clientY));
+    };
+    const up = (ev: PointerEvent) => {
+      if (ev.pointerId !== id) return;
+      cleanup();
+      if (!active) return;
+      // 끌기를 마친 손을 뗄 때 아래 버튼이 눌리지 않게
+      const swallow = (ce: Event) => {
+        ce.stopPropagation();
+        ce.preventDefault();
+      };
+      window.addEventListener("click", swallow, { capture: true, once: true });
+      setTimeout(() => window.removeEventListener("click", swallow, true), 50);
+      setDrag(null);
+      if (ev.type === "pointerup") setSettings({ toolbarDock: at(ev.clientX, ev.clientY).snap });
+    };
+    window.addEventListener("pointermove", move, true);
+    window.addEventListener("pointerup", up, true);
+    window.addEventListener("pointercancel", up, true);
+  };
+
+  // 꼭짓점 원을 눌러 펼친 도구 목록: 바깥을 누르거나 도구를 고르면 닫힘
+  useEffect(() => {
+    if (!cornerOpen) return;
+    const close = (e: PointerEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setCornerOpen(false);
+    };
+    window.addEventListener("pointerdown", close, true);
+    return () => window.removeEventListener("pointerdown", close, true);
+  }, [cornerOpen]);
+  useEffect(() => setCornerOpen(false), [dock]);
+
+  const pick = (t: Tool) => {
+    setTool(t);
+    if (corner) setCornerOpen(false);
+  };
+  const currentIcon = TOOLS.find((t) => t.id === tool)?.icon ?? EXTRA_ICONS[tool] ?? <PenLine size={19} />;
+  const shownDock: Dock = drag ? drag.snap : dock;
+  const vertical = dock === "left" || dock === "right" || (corner && cornerOpen);
+
+  if (drag) {
+    return (
+      <>
+        <div className={`dock-preview dock-${drag.snap}`} />
+        <div ref={ref} className="toolbar float-ui dragging" style={{ left: drag.x, top: drag.y }}>
+          <div className="tool-orb">{currentIcon}</div>
+        </div>
+      </>
+    );
+  }
+
+  const tools = (
+    <div className={`tool-group ${vertical ? "vertical" : ""}`}>
+      {TOOLS.map((t) => (
+        <button key={t.id} className={`tool-btn ${(penEraserHeld ? t.id === "eraser" : tool === t.id) ? "active" : ""} ${penEraserHeld && t.id === "eraser" ? "temp" : ""}`} onClick={() => pick(t.id)} data-tip={`${t.label} (${t.key})`}>
+          {t.icon}
+        </button>
+      ))}
+      <button className={`tool-btn magic ${tool === "magic" ? "active" : ""}`} onClick={() => pick("magic")} data-tip="Magic Pen: 고칠 곳을 두르고 원하는 걸 쓰세요 (M)">
+        <Wand2 size={18} />
+        <span>Magic Pen</span>
+      </button>
+      <ImportMemo />
+      <span className="divider" />
+      <button className={`tool-btn convert ${tool === "convert" ? "active" : ""}`} onClick={() => pick("convert")} data-tip="손글씨 → 텍스트: 글씨를 둘러싸세요 (C)">
+        <ScanText size={18} />
+        <span>텍스트 변환</span>
+      </button>
+      <button className={`tool-btn ai ${tool === "ai" ? "active" : ""}`} onClick={() => pick("ai")} data-tip="풀이: 문제를 둘러싸면 답과 채점 (A)">
+        <Sparkles size={18} />
+        <span>풀이</span>
+      </button>
+      <span className="divider" />
+      <button
+        className={`tool-btn pen-only ${penOnly ? "on" : ""}`}
+        onClick={() => setSettings({ penOnly: !penOnly, penOnlyTouched: true })}
+        data-tip={penOnly ? "펜 전용: 손가락은 이동·확대만 (켜짐)" : "펜 전용 꺼짐: 손가락으로도 필기"}
+        aria-pressed={penOnly}
+      >
+        {penOnly ? <PenLine size={16} /> : <Pointer size={16} />}
+        <span>{penOnly ? "펜 전용" : "손가락 필기"}</span>
+      </button>
+    </div>
+  );
 
   return (
-    <div className="toolbar float-ui" onPointerDown={(e) => e.stopPropagation()}>
-      <div className="tool-group">
-        {TOOLS.map((t) => (
-          <button key={t.id} className={`tool-btn ${(penEraserHeld ? t.id === "eraser" : tool === t.id) ? "active" : ""} ${penEraserHeld && t.id === "eraser" ? "temp" : ""}`} onClick={() => setTool(t.id)} data-tip={`${t.label} (${t.key})`}>
-            {t.icon}
+    <div
+      ref={ref}
+      className={`toolbar float-ui dock-${shownDock} ${corner ? "corner" : ""} ${vertical ? "vertical" : ""}`}
+      onPointerDown={(e) => e.stopPropagation()}
+      onPointerDownCapture={onPointerDownCapture}
+      data-tip-hint="길게 눌러 옮기기"
+    >
+      {corner ? (
+        <>
+          <button className={`tool-orb ${cornerOpen ? "open" : ""}`} onClick={() => setCornerOpen((v) => !v)} data-tip="도구 고르기 · 길게 눌러 옮기기" aria-expanded={cornerOpen}>
+            {currentIcon}
           </button>
-        ))}
-        <button className={`tool-btn magic ${tool === "magic" ? "active" : ""}`} onClick={() => setTool("magic")} data-tip="Magic Pen: 고칠 곳을 두르고 원하는 걸 쓰세요 (M)">
-          <Wand2 size={18} />
-          <span>Magic Pen</span>
-        </button>
-        <ImportMemo />
-        <span className="divider" />
-        <button className={`tool-btn convert ${tool === "convert" ? "active" : ""}`} onClick={() => setTool("convert")} data-tip="손글씨 → 텍스트: 글씨를 둘러싸세요 (C)">
-          <ScanText size={18} />
-          <span>텍스트 변환</span>
-        </button>
-        <button className={`tool-btn ai ${tool === "ai" ? "active" : ""}`} onClick={() => setTool("ai")} data-tip="풀이: 문제를 둘러싸면 답과 채점 (A)">
-          <Sparkles size={18} />
-          <span>풀이</span>
-        </button>
-        <span className="divider" />
-        <button
-          className={`tool-btn pen-only ${penOnly ? "on" : ""}`}
-          onClick={() => setSettings({ penOnly: !penOnly, penOnlyTouched: true })}
-          data-tip={penOnly ? "펜 전용: 손가락은 이동·확대만 (켜짐)" : "펜 전용 꺼짐: 손가락으로도 필기"}
-          aria-pressed={penOnly}
-        >
-          {penOnly ? <PenLine size={16} /> : <Pointer size={16} />}
-          <span>{penOnly ? "펜 전용" : "손가락 필기"}</span>
-        </button>
-      </div>
-      <ToolOptions />
+          {cornerOpen && tools}
+        </>
+      ) : (
+        <>
+          {tools}
+          <ToolOptions />
+        </>
+      )}
     </div>
   );
 }

@@ -131,6 +131,8 @@ export interface Settings {
   textSize: number;
   /** true면 손글씨 변환 시 손글씨 크기를 따라감 */
   convertMatchHandwriting: boolean;
+  /** 도구 모음 자리: 모서리(펼침) 또는 꼭짓점(원) */
+  toolbarDock?: "top" | "bottom" | "left" | "right" | "tl" | "tr" | "bl" | "br";
 }
 
 /** 손글씨 → 텍스트 변환 미리보기 */

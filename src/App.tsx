@@ -67,12 +67,12 @@ export default function App() {
       }
       if (mod && (k === "=" || k === "+")) {
         e.preventDefault();
-        viewApi.zoomBy(1.2);
+        viewApi.zoomBy(1.1);
         return;
       }
       if (mod && k === "-") {
         e.preventDefault();
-        viewApi.zoomBy(1 / 1.2);
+        viewApi.zoomBy(1 / 1.1);
         return;
       }
       if (mod && k === "0") {

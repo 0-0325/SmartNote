@@ -285,7 +285,10 @@ function PageCanvas({ page }: { page: Page }) {
       e.preventDefault();
       const r = wrap.getBoundingClientRect();
       if (e.ctrlKey || e.metaKey) {
-        zoomAt(view.current.z * Math.exp(-e.deltaY * 0.0025), e.clientX - r.left, e.clientY - r.top);
+        // 마우스 휠 한 칸(약 100~120)은 6%쯤, 트랙패드 핀치(작은 값이 잦게)는 부드럽게. 한 번에 크게 튀지 않게 막는다
+        const d = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1);
+        const step = Math.max(-0.06, Math.min(0.06, -d * 0.0006));
+        zoomAt(view.current.z * Math.exp(step), e.clientX - r.left, e.clientY - r.top);
       } else {
         stopMomentum();
         let dx = e.shiftKey ? e.deltaY : e.deltaX;
