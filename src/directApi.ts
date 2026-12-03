@@ -5,6 +5,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import type { Material, Settings } from "./types";
 import { SYSTEM_PROMPT, TRANSCRIBE_PROMPT, buildUserText } from "../shared/prompts";
+import { MAGIC_JSON_SCHEMA, MAGIC_PROMPT, parseMagicEdit, type MagicEdit } from "../shared/magicPrompts";
 import { packMaterials } from "./materials";
 import type { SolveHandlers } from "./api";
 
@@ -117,6 +118,39 @@ export async function transcribeDirect(image: string, settings: Settings, signal
       .join("")
       .trim();
     return text === "[EMPTY]" ? "" : text;
+  } catch (err) {
+    throw new Error(errorMessage(SDK, err));
+  }
+}
+
+export async function magicDirect(args: { image: string; instruction: string | null; userText: string }, settings: Settings, signal?: AbortSignal): Promise<MagicEdit> {
+  let SDK: typeof Anthropic | null = null;
+  try {
+    const made = await makeClient(settings);
+    SDK = made.SDK;
+    const msg = await made.client.beta.messages.create(
+      {
+        model: MODEL,
+        max_tokens: 16000,
+        system: MAGIC_PROMPT,
+        output_config: { effort: "medium", format: { type: "json_schema", schema: MAGIC_JSON_SCHEMA as unknown as Record<string, unknown> } },
+        betas: ["server-side-fallback-2026-07-01"],
+        fallbacks: "default",
+        messages: [
+          {
+            role: "user",
+            content: [
+              { type: "image", source: { type: "base64", media_type: "image/png", data: args.image } },
+              ...(args.instruction ? [{ type: "image" as const, source: { type: "base64" as const, media_type: "image/png" as const, data: args.instruction } }] : []),
+              { type: "text", text: args.userText },
+            ],
+          },
+        ],
+      },
+      { signal },
+    );
+    if (msg.stop_reason === "refusal") throw new Error("이 영역은 고칠 수 없습니다.");
+    return parseMagicEdit(msg.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join(""));
   } catch (err) {
     throw new Error(errorMessage(SDK, err));
   }

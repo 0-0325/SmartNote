@@ -9,6 +9,7 @@ import { SYSTEM_PROMPT, TRANSCRIBE_PROMPT, buildUserText } from "../shared/promp
 import { decodePng } from "./scene/raster.js";
 import { detectObjects } from "./scene/detect.js";
 import { refine } from "./scene/refine.js";
+import { MAGIC_JSON_SCHEMA, MAGIC_PROMPT, parseMagicEdit } from "../shared/magicPrompts.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -200,6 +201,35 @@ app.post("/api/scene", async (req: Request, res: Response) => {
     res.json({ scene: doc, warnings });
   } catch (err) {
     console.error("[scene] failed", err);
+    res.status(500).json({ error: errorMessage(err) });
+  }
+});
+
+/* ---------------- Magic Pen: 두른 영역 + 손글씨 지시 → 편집 ---------------- */
+
+app.post("/api/magic", async (req: Request, res: Response) => {
+  const { image, instruction, userText } = (req.body ?? {}) as { image?: string; instruction?: string | null; userText?: string };
+  if (!image || !userText) return void res.status(400).json({ error: "영역 이미지가 없습니다." });
+  try {
+    const content: Anthropic.Beta.BetaContentBlockParam[] = [
+      { type: "image", source: { type: "base64", media_type: "image/png", data: image } },
+      ...(instruction ? [{ type: "image" as const, source: { type: "base64" as const, media_type: "image/png" as const, data: instruction } }] : []),
+      { type: "text", text: userText },
+    ];
+    const msg = await clientFor(req).beta.messages.create({
+      model: MODEL,
+      max_tokens: 16000,
+      system: MAGIC_PROMPT,
+      output_config: { effort: "medium", format: { type: "json_schema", schema: MAGIC_JSON_SCHEMA as unknown as Record<string, unknown> } },
+      betas: ["server-side-fallback-2026-07-01"],
+      fallbacks: "default",
+      messages: [{ role: "user", content }],
+    });
+    if (msg.stop_reason === "refusal") throw new Error("이 영역은 고칠 수 없습니다.");
+    const text = msg.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("");
+    res.json(parseMagicEdit(text));
+  } catch (err) {
+    console.error("[magic] failed", err);
     res.status(500).json({ error: errorMessage(err) });
   }
 });

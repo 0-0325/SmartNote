@@ -1,5 +1,7 @@
 import type { Material, Settings } from "./types";
 import { SYSTEM_PROMPT, TRANSCRIBE_PROMPT, buildUserText } from "../shared/prompts";
+import { MAGIC_PROMPT, parseMagicEdit, type MagicEdit } from "../shared/magicPrompts";
+import type { SceneDoc } from "../shared/scene";
 import { getSample, isArtifact, isNative, localMaterials, sampleErrorMessage } from "./runtime";
 import { dataUrlToBlob, extractPdfText, packMaterials, readAsDataUrl } from "./materials";
 
@@ -224,4 +226,56 @@ async function solveViaSample(
 export async function aiStatus(): Promise<{ mode: "artifact"; available: boolean } | { mode: "server"; health: Awaited<ReturnType<typeof health>> }> {
   if (isArtifact) return { mode: "artifact", available: !!(await getSample()) };
   return { mode: "server", health: await health() };
+}
+
+/** Magic Pen: 두른 영역 이미지(+지시 손글씨 이미지)와 객체 목록 → 편집 */
+export async function magicEdit(args: { image: string; instruction: string | null; userText: string }, settings: Settings, signal?: AbortSignal): Promise<MagicEdit> {
+  if (isNative) {
+    const { magicDirect } = await import("./directApi");
+    return magicDirect(args, settings, signal);
+  }
+  if (isArtifact) {
+    const sample = await getSample();
+    if (!sample) throw new Error("이 화면에서는 Magic Pen을 사용할 수 없습니다.");
+    try {
+      const { text } = await sample(
+        `${MAGIC_PROMPT}\n\n# 요청\n첫 번째 이미지가 두른 영역입니다.\n${args.userText}\n\n결과는 JSON 객체 하나만 출력하세요. 키: instruction, remove, add, clearInLoop, message. add의 각 항목 키: kind, x, y, w, h, points, text, fontSize, color, strokeWidth, rows, cols, cells, colWidth, rowHeight (해당 없으면 null).`,
+        {
+          images: [dataUrlToBlob("data:image/png;base64," + args.image), ...(args.instruction ? [dataUrlToBlob("data:image/png;base64," + args.instruction)] : [])],
+          modelTier: "default",
+          effort: "medium",
+          signal,
+          cache: false,
+        },
+      );
+      return parseMagicEdit(text);
+    } catch (e) {
+      if (e instanceof SyntaxError) throw new Error("Magic Pen 결과를 읽지 못했습니다. 다시 시도하세요.");
+      if ((e as Error).message?.startsWith("Magic Pen")) throw e;
+      throw new Error(sampleErrorMessage(e));
+    }
+  }
+  let r: Response;
+  try {
+    r = await fetch("/api/magic", { method: "POST", headers: headers(settings), body: JSON.stringify(args), signal });
+  } catch {
+    throw new Error("서버에 연결할 수 없습니다. `npm run dev`로 서버가 실행 중인지 확인하세요.");
+  }
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error ?? `Magic Pen 실패 (${r.status})`);
+  return data as MagicEdit;
+}
+
+/** 메모 사진(PNG base64) → 씬 그래프 (도형·그림은 누끼). 서버 모드에서만 */
+export async function importScene(image: string, name: string, settings: Settings, signal?: AbortSignal): Promise<SceneDoc> {
+  if (isNative || isArtifact) throw new Error("메모 사진 가져오기는 서버 모드(`npm run dev`)에서 쓸 수 있습니다.");
+  let r: Response;
+  try {
+    r = await fetch("/api/scene", { method: "POST", headers: headers(settings), body: JSON.stringify({ image, name }), signal });
+  } catch {
+    throw new Error("서버에 연결할 수 없습니다. `npm run dev`로 서버가 실행 중인지 확인하세요.");
+  }
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error ?? `가져오기 실패 (${r.status})`);
+  return data.scene as SceneDoc;
 }

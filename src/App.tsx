@@ -9,10 +9,11 @@ import { viewApi } from "./viewport";
 import { translateObj } from "./geometry";
 import type { Tool } from "./types";
 import { uid } from "./util";
+import { cancelMagic } from "./magic";
 import { cancelConversion } from "./handwriting";
 
 const initialTheme = document.documentElement.dataset.theme;
-const TOOL_KEYS: Record<string, Tool> = { p: "pen", h: "highlighter", e: "eraser", v: "select", t: "text", b: "table", a: "ai", c: "convert" };
+const TOOL_KEYS: Record<string, Tool> = { p: "pen", h: "highlighter", e: "eraser", v: "select", t: "text", b: "table", a: "ai", c: "convert", m: "magic" };
 
 export default function App() {
   const loaded = useStore((s) => s.loaded);
@@ -105,6 +106,7 @@ export default function App() {
       }
       if (e.key === "Escape") {
         if (st.conversion) cancelConversion();
+        cancelMagic();
         st.setSelection([]);
         st.setPanel(null);
         return;

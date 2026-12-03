@@ -1,5 +1,7 @@
-import { useState } from "react";
-import { Pointer, Eraser, Hand, Highlighter, Lasso, PenLine, ScanText, Sparkles, Table2, Type, BookOpen } from "lucide-react";
+import { useRef, useState } from "react";
+import { Pointer, Eraser, Hand, Highlighter, Lasso, PenLine, ScanText, Sparkles, Table2, Type, BookOpen, Wand2, ImagePlus } from "lucide-react";
+import { importMemoPhoto } from "../magic";
+import { viewApi } from "../viewport";
 import { useStore, PEN_COLORS, HL_COLORS } from "../store";
 import { TextSizeSelect } from "./TextSizeSelect";
 import type { Tool } from "../types";
@@ -33,6 +35,11 @@ export function Toolbar() {
             {t.icon}
           </button>
         ))}
+        <button className={`tool-btn magic ${tool === "magic" ? "active" : ""}`} onClick={() => setTool("magic")} data-tip="Magic Pen: 고칠 곳을 두르고 원하는 걸 쓰세요 (M)">
+          <Wand2 size={18} />
+          <span>Magic Pen</span>
+        </button>
+        <ImportMemo />
         <span className="divider" />
         <button className={`tool-btn convert ${tool === "convert" ? "active" : ""}`} onClick={() => setTool("convert")} data-tip="손글씨 → 텍스트: 글씨를 둘러싸세요 (C)">
           <ScanText size={18} />
@@ -121,6 +128,12 @@ function ToolOptions() {
         <TextSizeSelect compact />
       </div>
     );
+  if (tool === "magic")
+    return (
+      <div className="tool-options">
+        <span className="hint magic">① 고칠 곳을 두르면 무지개로 빛나요 ② 원하는 걸 키보드로 입력하거나 옆에 펜·마우스로 쓰세요 (예: 글로, 원으로, 개조식으로 정렬) ③ Enter 또는 잠시 멈추면 Claude가 고쳐요</span>
+      </div>
+    );
   if (tool === "select")
     return (
       <div className="tool-options">
@@ -175,5 +188,32 @@ function AiHint() {
         <BookOpen size={14} /> 강의자료 {count ? `${count}개 참조` : "없음"}
       </button>
     </div>
+  );
+}
+
+/** 메모 사진(iPad·종이) → 이 페이지에 누끼·텍스트·화살표 객체로 */
+function ImportMemo() {
+  const ref = useRef<HTMLInputElement>(null);
+  const pageId = useStore((s) => s.activePageId);
+  return (
+    <>
+      <button className="tool-btn" onClick={() => ref.current?.click()} data-tip="메모 사진 가져오기: 도형·그림은 누끼, 글은 텍스트로">
+        <ImagePlus size={18} />
+      </button>
+      <input
+        ref={ref}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        hidden
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = "";
+          if (!f || !pageId) return;
+          // 지금 보이는 화면의 왼쪽 위 근처에 놓는다 (툴바 아래)
+          const v = viewApi.visibleRect();
+          void importMemoPhoto(pageId, f, v ? { x: Math.max(20, v.x + 40), y: Math.max(20, v.y + 120) } : { x: 40, y: 40 });
+        }}
+      />
+    </>
   );
 }

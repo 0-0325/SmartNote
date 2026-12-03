@@ -24,6 +24,8 @@ import { useView, viewApi } from "../viewport";
 import { solveRegion } from "../aiSolve";
 import { convertRegion, cancelConversion } from "../handwriting";
 import { ConvertPanel } from "./ConvertPanel";
+import { MagicOverlay, MagicPanel } from "./MagicPen";
+import { cancelMagic, holdMagic, magicStroke } from "../magic";
 import { clamp, uid } from "../util";
 import { isPalmLike, isPenEraser, notePenActivity, penButtonHeld, penRecentlyActive } from "../input";
 import { TEMPLATE_SPACING } from "../render";
@@ -35,6 +37,7 @@ type Drag =
   | { kind: "draw"; points: Point[]; tool: "pen" | "highlighter"; color: string; size: number; simulate: boolean }
   | { kind: "erase"; last: XY; started: boolean; viaButton?: boolean; protect?: string }
   | { kind: "lasso"; pts: XY[]; purpose: "select" | "ai" | "convert" }
+  | { kind: "magic"; pts: XY[] }
   | { kind: "move"; start: XY; orig: NoteObj[]; moved: boolean }
   | { kind: "scale"; origin: XY; start: XY; orig: NoteObj[] }
   | { kind: "pan"; sx: number; sy: number; vx: number; vy: number; lockAxis: boolean; axis: "x" | "y" | null; samples: { t: number; x: number; y: number }[] }
@@ -120,6 +123,7 @@ function PageCanvas({ page }: { page: Page }) {
   const worldRef = useRef<HTMLDivElement>(null);
   const liveRef = useRef<SVGPathElement>(null);
   const lassoRef = useRef<SVGPathElement>(null);
+  const magicLiveRef = useRef<SVGGElement>(null);
   const cursorRef = useRef<SVGCircleElement>(null);
   const view = useRef({ x: 0, y: 0, z: 1 });
   const drag = useRef<Drag | null>(null);
@@ -260,6 +264,11 @@ function PageCanvas({ page }: { page: Page }) {
     };
     viewApi.fitWidth = fitWidth;
     viewApi.insertImage = (file) => insertImageFile(file);
+    viewApi.visibleRect = () => {
+      const r = wrapRef.current!.getBoundingClientRect();
+      const [x0, y0] = toPage(r.left, r.top), [x1, y1] = toPage(r.right, r.bottom);
+      return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+    };
   });
 
   const toPage = (clientX: number, clientY: number): XY => {
@@ -599,6 +608,12 @@ function PageCanvas({ page }: { page: Page }) {
         renderLasso();
         break;
       }
+      case "magic": {
+        holdMagic();
+        drag.current = { kind: "magic", pts: [[x, y]] };
+        renderMagicLive();
+        break;
+      }
       case "ai": {
         setAiPending(null);
         drag.current = { kind: "lasso", pts: [[x, y]], purpose: "ai" };
@@ -764,6 +779,16 @@ function PageCanvas({ page }: { page: Page }) {
         d.last = [x, y];
         break;
       }
+      case "magic": {
+        const evs = typeof e.nativeEvent.getCoalescedEvents === "function" ? e.nativeEvent.getCoalescedEvents() : [];
+        for (const ev of evs.length ? evs : [e.nativeEvent]) {
+          const [px, py] = toPage(ev.clientX, ev.clientY);
+          const last = d.pts[d.pts.length - 1];
+          if (Math.hypot(px - last[0], py - last[1]) > 1.2 / view.current.z) d.pts.push([px, py]);
+        }
+        renderMagicLive();
+        break;
+      }
       case "lasso": {
         const last = d.pts[d.pts.length - 1];
         if (Math.hypot(x - last[0], y - last[1]) > 2 / view.current.z) {
@@ -831,6 +856,9 @@ function PageCanvas({ page }: { page: Page }) {
 
     if (d.kind === "draw") {
       commitStroke(d);
+    } else if (d.kind === "magic") {
+      clearMagicLive();
+      magicStroke(pid, d.pts);
     } else if (d.kind === "lasso") {
       clearLasso();
       if (d.pts.length < 4) return;
@@ -934,6 +962,19 @@ function PageCanvas({ page }: { page: Page }) {
     lassoRef.current.setAttribute("class", `lasso ${d.purpose}`);
   };
   const clearLasso = () => lassoRef.current?.setAttribute("d", "");
+  /** Magic Pen으로 쓰는 중인 획 (무지개) */
+  const renderMagicLive = () => {
+    const d = drag.current;
+    const g = magicLiveRef.current;
+    if (!g || !d || d.kind !== "magic") return;
+    const path = "M" + d.pts.map((p) => p.join(" ")).join(" L");
+    g.querySelectorAll("path").forEach((el) => el.setAttribute("d", path));
+  };
+  const clearMagicLive = () => magicLiveRef.current?.querySelectorAll("path").forEach((el) => el.setAttribute("d", ""));
+  // 다른 도구로 바꾸면 Magic Pen 두르기를 거둔다
+  useEffect(() => {
+    if (tool !== "magic") cancelMagic();
+  }, [tool]);
 
   /* ----- 선택 도구 모음 동작 ----- */
   const pid = page.id;
@@ -1017,6 +1058,7 @@ function PageCanvas({ page }: { page: Page }) {
 
           <svg className="overlay" width={page.width} height={page.height}>
             <path ref={lassoRef} className="lasso" />
+            <MagicOverlay pageId={pid} liveRef={magicLiveRef} />
             {aiPending && <path className="lasso ai pending" d={"M" + aiPending.map((p) => p.join(" ")).join(" L") + " Z"} />}
             {selBox && tool === "select" && (
               <>
@@ -1104,6 +1146,7 @@ function PageCanvas({ page }: { page: Page }) {
           )}
 
           <ConvertPanel pageId={pid} pageWidth={page.width} pageHeight={page.height} />
+          <MagicPanel pageId={pid} pageWidth={page.width} pageHeight={page.height} />
 
           {/* 쪽 구분선 (한 노트 페이지 안에서 아래로 이어지는 쪽) */}
           {Array.from({ length: Math.max(0, Math.ceil(page.height / PAGE_H) - 1) }, (_, i) => (

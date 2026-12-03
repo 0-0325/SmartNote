@@ -1794,7 +1794,8 @@ kbd {
     display: none;
   }
   .tool-btn.ai span,
-  .tool-btn.convert span {
+  .tool-btn.convert span,
+  .tool-btn.magic span {
     display: none;
   }
 }
@@ -1955,7 +1956,8 @@ kbd {
 }
 @media (max-width: 1060px) {
   .tool-btn.ai span,
-  .tool-btn.convert span {
+  .tool-btn.convert span,
+  .tool-btn.magic span {
     display: none;
   }
 }
@@ -2061,4 +2063,137 @@ kbd {
   font-weight: 600;
   color: #9a9a9a;
   font-variant-numeric: tabular-nums;
+}
+
+/* ---------------- Magic Pen (무지개 스펙트럼) ---------------- */
+.tool-magic {
+  cursor: crosshair;
+}
+.tool-btn.magic {
+  padding: 0 12px;
+  font-weight: 700;
+  font-size: 13px;
+  gap: 6px;
+  color: var(--text);
+  background:
+    linear-gradient(var(--surface), var(--surface)) padding-box,
+    linear-gradient(110deg, #ff2d55, #ff9500, #ffd60a, #34c759, #00c7be, #0a84ff, #5e5ce6, #bf5af2, #ff2d55) border-box;
+  border: 2px solid transparent;
+}
+.tool-btn.magic.active {
+  color: #fff;
+  background: linear-gradient(110deg, #ff2d55, #ff9500, #ffd60a, #34c759, #00c7be, #0a84ff, #5e5ce6, #bf5af2, #ff2d55);
+  background-size: 300% 100%;
+  animation: mp-flow 3s linear infinite;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 3px 14px rgba(191, 90, 242, 0.45);
+}
+@keyframes mp-flow {
+  to {
+    background-position: 300% 0;
+  }
+}
+.hint.magic {
+  font-weight: 600;
+  background: linear-gradient(90deg, #ff2d55, #ff9500, #34c759, #0a84ff, #bf5af2);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.magic .mp-veil {
+  fill: rgba(191, 90, 242, 0.06);
+}
+.magic .mp-line {
+  fill: none;
+  stroke-width: 3.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+.magic .mp-line.ink {
+  stroke-width: 2.6;
+}
+.magic .mp-glow {
+  fill: none;
+  stroke-width: 14;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.75;
+  vector-effect: non-scaling-stroke;
+  animation: mp-pulse 1.6s ease-in-out infinite;
+}
+.magic .mp-glow.ink {
+  stroke-width: 9;
+  opacity: 0.55;
+}
+.magic.busy .mp-glow {
+  animation-duration: 0.6s;
+}
+.magic.busy .mp-line {
+  stroke-dasharray: 14 8;
+  animation: mp-march 0.5s linear infinite;
+}
+@keyframes mp-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+@keyframes mp-march {
+  to {
+    stroke-dashoffset: -22;
+  }
+}
+.magic-panel {
+  position: absolute;
+  z-index: 9;
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 2px solid transparent;
+  background:
+    linear-gradient(var(--surface), var(--surface)) padding-box,
+    linear-gradient(110deg, #ff2d55, #ff9500, #ffd60a, #34c759, #00c7be, #0a84ff, #5e5ce6, #bf5af2, #ff2d55) border-box;
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.16);
+}
+.magic-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+.magic-head .spacer,
+.magic-actions .spacer {
+  flex: 1;
+}
+.magic-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-2, var(--text));
+  opacity: 0.8;
+}
+.magic-typed {
+  width: 100%;
+  border: 1px solid var(--border, rgba(0, 0, 0, 0.15));
+  border-radius: 8px;
+  padding: 6px 8px;
+  font-size: 13px;
+  background: transparent;
+  color: inherit;
+}
+.magic-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .magic .mp-glow,
+  .magic .mp-line,
+  .tool-btn.magic.active {
+    animation: none;
+  }
 }

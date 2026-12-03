@@ -1,3 +1,5 @@
+import type { SceneObject } from "../shared/scene";
+
 export type Point = [number, number, number]; // x, y, pressure
 
 export interface StrokeObj {
@@ -28,6 +30,14 @@ export interface ImageObj {
   w: number;
   h: number;
   src: string;
+  /** 메모 사진에서 가져온 누끼. 매직펜이 되살릴 원래 객체(페이지 좌표)를 보관한다 */
+  cutout?: CutoutInfo;
+}
+
+export interface CutoutInfo {
+  caption: string;
+  /** 누끼에 담긴 원래 객체 (씬 그래프, 페이지 좌표). 첫 번째가 가장 바깥 것 */
+  vector: SceneObject[];
 }
 
 export interface TableObj {
@@ -108,7 +118,7 @@ export interface Material {
   createdAt: number;
 }
 
-export type Tool = "select" | "pen" | "highlighter" | "eraser" | "text" | "table" | "ai" | "convert" | "hand";
+export type Tool = "select" | "pen" | "highlighter" | "eraser" | "text" | "table" | "ai" | "convert" | "hand" | "magic";
 
 export interface Settings {
   apiKey: string;

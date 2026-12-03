@@ -8,4 +8,6 @@ export const viewApi = {
   setZoom: (_z: number) => {},
   fitWidth: () => {},
   insertImage: (_file: File) => {},
+  /** 지금 화면에 보이는 페이지 영역 (페이지 좌표) */
+  visibleRect: (): { x: number; y: number; w: number; h: number } | null => null,
 };
