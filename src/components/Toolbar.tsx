@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Pointer, Eraser, Hand, Highlighter, Lasso, PenLine, ScanText, Sparkles, Table2, Type, BookOpen, Wand2, ImagePlus } from "lucide-react";
+import { GripHorizontal, GripVertical, Pointer, Eraser, Hand, Highlighter, Lasso, PenLine, ScanText, Sparkles, Table2, Type, BookOpen, Wand2, ImagePlus } from "lucide-react";
 import { importMemoPhoto } from "../magic";
 import { viewApi } from "../viewport";
 import { useStore, PEN_COLORS, HL_COLORS } from "../store";
@@ -74,17 +74,22 @@ export function Toolbar() {
       window.removeEventListener("pointerup", up, true);
       window.removeEventListener("pointercancel", up, true);
     };
-    const timer = window.setTimeout(() => {
+    // 손잡이(⠿)는 누르고 끌면 바로, 그 밖은 길게 눌러야 옮긴다
+    const onGrip = !!target.closest(".tool-grip");
+    if (onGrip) e.preventDefault();
+    const begin = () => {
       active = true;
       setCornerOpen(false);
       setDrag(at(sx, sy));
       navigator.vibrate?.(10);
-    }, LONG_PRESS_MS);
+    };
+    const timer = onGrip ? 0 : window.setTimeout(begin, LONG_PRESS_MS);
     const move = (ev: PointerEvent) => {
       if (ev.pointerId !== id) return;
       if (!active) {
-        if (Math.hypot(ev.clientX - sx, ev.clientY - sy) > 6) cleanup();
-        return;
+        if (Math.hypot(ev.clientX - sx, ev.clientY - sy) <= (onGrip ? 3 : 6)) return;
+        if (!onGrip) return cleanup();
+        begin();
       }
       ev.preventDefault();
       setDrag(at(ev.clientX, ev.clientY));
@@ -140,6 +145,11 @@ export function Toolbar() {
 
   const tools = (
     <div className={`tool-group ${vertical ? "vertical" : ""}`}>
+      {!corner && (
+        <span className="tool-grip" data-tip="끌어서 옮기기 (모서리·꼭짓점에 붙어요)" aria-label="도구 모음 옮기기">
+          {vertical ? <GripHorizontal size={16} /> : <GripVertical size={16} />}
+        </span>
+      )}
       {TOOLS.map((t) => (
         <button key={t.id} className={`tool-btn ${(penEraserHeld ? t.id === "eraser" : tool === t.id) ? "active" : ""} ${penEraserHeld && t.id === "eraser" ? "temp" : ""}`} onClick={() => pick(t.id)} data-tip={`${t.label} (${t.key})`}>
           {t.icon}

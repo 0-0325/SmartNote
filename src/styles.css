@@ -2357,3 +2357,25 @@ kbd {
 @media (prefers-reduced-motion: reduce) {
   .toolbar, .dock-preview, .tool-orb { transition: none; animation: none; }
 }
+
+/* 도구 모음 손잡이: 누르고 끌면 바로 옮김 (마우스로 잡을 빈 곳이 적어서) */
+.tool-grip {
+  display: inline-grid;
+  place-items: center;
+  align-self: stretch;
+  min-width: 22px;
+  min-height: 22px;
+  margin-right: 2px;
+  border-radius: 8px;
+  color: var(--text-3, var(--text-2));
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.tool-grip:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+.tool-group.vertical .tool-grip {
+  margin: 0 0 2px;
+}
