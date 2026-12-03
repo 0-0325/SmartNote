@@ -1259,6 +1259,26 @@ textarea.text-obj.editing {
   background: var(--surface-2);
   color: var(--text);
 }
+/* 켜진 펜·형광펜·지우개: 한 번 더 누르면 옵션 창이 열린다는 표시 (아래 작은 점).
+   ::after는 data-tip 말풍선이 쓰므로 ::before 사용 */
+.tool-btn.has-options.active::before {
+  content: "";
+  position: absolute;
+  bottom: 3px;
+  left: 50%;
+  width: 4px;
+  height: 4px;
+  margin-left: -2px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.55;
+  transition: width 0.12s, margin-left 0.12s;
+}
+.tool-btn.has-options.options-open::before {
+  width: 12px;
+  margin-left: -6px;
+  border-radius: 2px;
+}
 .tool-btn:active {
   transform: scale(0.94);
 }

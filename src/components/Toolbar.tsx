@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Pointer, Eraser, Hand, Highlighter, Lasso, PenLine, ScanText, Sparkles, Table2, Type, BookOpen } from "lucide-react";
 import { useStore, PEN_COLORS, HL_COLORS } from "../store";
 import { TextSizeSelect } from "./TextSizeSelect";
@@ -14,6 +14,10 @@ const TOOLS: { id: Tool; label: string; key: string; icon: React.ReactNode }[] =
   { id: "hand", label: "화면 이동", key: "Space", icon: <Hand size={19} /> },
 ];
 
+// 이 도구들은 옵션 창(색·굵기·크기)을 버튼 탭으로 열고 닫는다:
+// 처음 탭 = 도구 켜기, 켜진 상태에서 다시 탭 = 옵션 창 열기, 또 탭 = 닫기.
+const TOGGLE_OPTION_TOOLS: Tool[] = ["pen", "highlighter", "eraser"];
+
 const PEN_SIZES = [2, 4, 7];
 const HL_SIZES = [14, 22, 32];
 const ERASER_SIZES = [8, 14, 28];
@@ -24,15 +28,35 @@ export function Toolbar() {
   const penEraserHeld = useStore((s) => s.penEraserHeld);
   const penOnly = useStore((s) => s.settings.penOnly);
   const setSettings = useStore((s) => s.setSettings);
+  const [optionsOpen, setOptionsOpen] = useState(false);
+
+  // 단축키 등으로 도구가 바뀌면 옵션 창은 닫힌 상태로 시작
+  useEffect(() => setOptionsOpen(false), [tool]);
+
+  const onToolClick = (id: Tool) => {
+    if (id === tool && TOGGLE_OPTION_TOOLS.includes(id)) setOptionsOpen((o) => !o);
+    else setTool(id);
+  };
+  const showOptions = !TOGGLE_OPTION_TOOLS.includes(tool) || optionsOpen;
 
   return (
     <div className="toolbar float-ui" onPointerDown={(e) => e.stopPropagation()}>
       <div className="tool-group">
-        {TOOLS.map((t) => (
-          <button key={t.id} className={`tool-btn ${(penEraserHeld ? t.id === "eraser" : tool === t.id) ? "active" : ""} ${penEraserHeld && t.id === "eraser" ? "temp" : ""}`} onClick={() => setTool(t.id)} data-tip={`${t.label} (${t.key})`}>
-            {t.icon}
-          </button>
-        ))}
+        {TOOLS.map((t) => {
+          const active = penEraserHeld ? t.id === "eraser" : tool === t.id;
+          const toggles = TOGGLE_OPTION_TOOLS.includes(t.id);
+          return (
+            <button
+              key={t.id}
+              className={`tool-btn ${active ? "active" : ""} ${penEraserHeld && t.id === "eraser" ? "temp" : ""} ${toggles ? "has-options" : ""} ${active && toggles && optionsOpen ? "options-open" : ""}`}
+              onClick={() => onToolClick(t.id)}
+              data-tip={active && toggles ? `${t.label} — 다시 누르면 옵션 ${optionsOpen ? "닫기" : "열기"}` : `${t.label} (${t.key})`}
+              aria-expanded={toggles && tool === t.id ? optionsOpen : undefined}
+            >
+              {t.icon}
+            </button>
+          );
+        })}
         <span className="divider" />
         <button className={`tool-btn convert ${tool === "convert" ? "active" : ""}`} onClick={() => setTool("convert")} data-tip="손글씨 → 텍스트: 글씨를 둘러싸세요 (C)">
           <ScanText size={18} />
@@ -53,7 +77,7 @@ export function Toolbar() {
           <span>{penOnly ? "펜 전용" : "손가락 필기"}</span>
         </button>
       </div>
-      <ToolOptions />
+      {showOptions && <ToolOptions />}
     </div>
   );
 }
